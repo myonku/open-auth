@@ -1,7 +1,7 @@
 name: open-auth-dev
 services:
   mysql:
-    image: mysql:8.4.0
+    image: mysql:8.4.0@sha256:dab7049abafe3a0e12cbe5e49050cf149881c0cd9665c289e5808b9dad39c9e0
     environment:
       MYSQL_DATABASE: open_auth
       MYSQL_ROOT_PASSWORD: ${OPEN_AUTH_DEV_MYSQL_ROOT_PASSWORD:-open-auth-dev-only}
@@ -15,7 +15,7 @@ services:
       timeout: 3s
       retries: 45
   mongo:
-    image: mongo:9.0.4
+    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
     environment:
       MONGO_INITDB_ROOT_USERNAME: openauth
       MONGO_INITDB_ROOT_PASSWORD: ${OPEN_AUTH_DEV_MONGO_ROOT_PASSWORD:-open-auth-dev-only}
@@ -36,7 +36,7 @@ services:
       timeout: 5s
       retries: 30
   mailpit:
-    image: axllent/mailpit:v1.27.8
+    image: axllent/mailpit:v1.27.8@sha256:6abc8e633df15eaf785cfcf38bae48e66f64beecdc03121e249d0f9ec15f0707
     ports:
       - "127.0.0.1:${OPEN_AUTH_SMTP_PORT:-11025}:1025"
       - "127.0.0.1:${OPEN_AUTH_MAIL_UI_PORT:-18025}:8025"

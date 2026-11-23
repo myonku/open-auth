@@ -2,15 +2,24 @@
 
 MySQL 基线版本 2，2026-11-23。DDL 使用 MySQL 8.4 / InnoDB，按 [baseline.txt](mysql/baseline.txt) 在空库运行。最后一步写入 schema_baseline 标记。MySQL DDL 可隐式提交，初始化失败后先检查已写入的结构。已使用的数据库通过单独审阅的增量迁移更新。后续设计快照按[数据库归档约定](archive/README.md)维护。
 
-| 文件 | 持久事实 |
-| --- | --- |
-| [001](mysql/001_organization.sql)–[004](mysql/004_approval.sql) | 组织、账号、唯一管理员、认证主体、成员、职责、代管及审批 |
-| [005](mysql/005_email.sql) | 共享邮箱占用、验证挑战及匿名注册会话 |
-| [006](mysql/006_registration.sql)–[007](mysql/007_grant.sql) | 应用登记、Logo、连接凭证、业务应用实例和授权来源 |
-| [008](mysql/008_authentication.sql)–[009](mysql/009_credentials.sql) | 密码散列、OIDC 客户端与公钥、SSO、授权码、刷新链、发行、凭据行动、再认证及限流 |
-| [010](mysql/010_platform_access.sql) | 应用主体关联、平台准入绑定、续期引用、平台登录事务及会话 |
-| [011](mysql/011_delivery.sql) | 事务待发记录、登记收件箱、当前流代次和连续水位、对账快照 |
-| [012](mysql/012_mail_profile_audit.sql)–[013](mysql/013_receipts_recovery.sql) | SMTP 任务、头像引用、审计、幂等回执及恢复版本 |
+| 文件 | 设计归属 | 表 |
+| --- | --- | --- |
+| [001](mysql/001_organization.sql) | A 组织 | `organization` |
+| [002](mysql/002_account.sql) | A 账号及唯一管理员，E 认证主体 | `account`, `system_admin`, `engine_subject` |
+| [003](mysql/003_relationship.sql) | A 成员、职责及代管 | `membership`, `admin_duty`, `organization_custody` |
+| [004](mysql/004_approval.sql) | A 审批 | `approval_request`, `approval_step` |
+| [005](mysql/005_email.sql) | A 共享地址占用、验证及匿名注册 | `email_claim`, `email_challenge`, `registration_verification_session` |
+| [006](mysql/006_registration.sql) | A 应用登记、连接凭证、Logo 及实例 | `app_registration`, `app_logo`, `app_instance` |
+| [007](mysql/007_grant.sql) | A 授权来源链 | `grant_source`, `grant_edge` |
+| [008](mysql/008_authentication.sql) | E 密码、协议与签发 | `password_credential`, `oidc_client`, `signing_key`, `sso_session`, `oidc_authorization_request`, `authorization_code`, `refresh_family`, `refresh_token`, `token_issuance` |
+| [009](mysql/009_credentials.sql) | E 凭据行动、再认证及限流 | `credential_action`, `reauth_proof`, `rate_limit_bucket` |
+| [010](mysql/010_platform_access.sql) | A 应用主体、绑定、准入及平台会话 | `app_subject`, `issued_binding`, `admission`, `platform_login_transaction`, `management_session` |
+| [011](mysql/011_delivery.sql) | A 流、水位、事件及对账 | `delivery_progress`, `outbox_event`, `app_event`, `reconcile_batch` |
+| [012](mysql/012_mail_profile_audit.sql) | A 邮件、头像引用及审计 | `mail_delivery`, `avatar`, `audit_entry` |
+| [013](mysql/013_receipts_recovery.sql) | A/E 操作回执、恢复及部署版本 | `operation_receipt`, `recovery_state`, `schema_baseline` |
+| [MongoDB 001](mongo/001_avatar.js) | A 头像对象 | `avatar_blob` |
+
+领域含义与表内版本见 [S-11](../.docs/S-11-领域数据与一致性设计.md)、[A-02](../backend/internal/authenticator/.docs/A-02-存储与事务设计.md)和 [E-01](../backend/internal/engine/.docs/E-01-认证引擎接入设计.md)。
 
 登录名由平台分配，规范值采用 1–64 个 ASCII 小写字母、数字、点、下划线和连字符，以字母或数字开头。账号可没有邮箱占用行。已绑定地址和待切换地址可同时占用，地址本身全局唯一。事务持账号和地址锁后先释放旧绑定，再提升预留并更新绑定代次。邮箱验证会话可限定在有效期内提交一次申请并查询对应申请，重新验证时由用例重新授权查询已有申请。
 

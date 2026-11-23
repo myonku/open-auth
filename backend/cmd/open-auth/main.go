@@ -15,6 +15,8 @@ import (
 	"open-auth/internal/gateway"
 )
 
+const requestBudget = 3 * time.Second
+
 func main() {
 	if len(os.Args) < 2 || (os.Args[1] != "check-config" && os.Args[1] != "serve") {
 		fmt.Fprintln(os.Stderr, "usage: open-auth {check-config|serve} [-config <path>]")
@@ -37,25 +39,44 @@ func main() {
 		fmt.Println("configuration valid")
 		return
 	}
-	if err := serve(settings.HTTP.Listen); err != nil {
+	if err := serve(settings); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func serve(address string) error {
+func serve(settings config.Settings) error {
+	deps, err := openDependencies(settings)
+	if err != nil {
+		return err
+	}
+	defer deps.close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	monitorCtx, cancelMonitor := context.WithCancel(ctx)
+	monitorDone := make(chan struct{})
+	go func() {
+		defer close(monitorDone)
+		deps.monitor(monitorCtx)
+	}()
+	defer func() {
+		stop()
+		cancelMonitor()
+		<-monitorDone
+	}()
+
 	mux := http.NewServeMux()
 	gateway.RegisterIntegrationDocs(mux)
+	gateway.RegisterHealth(mux, requestBudget, func(requestCtx context.Context) bool {
+		return ctx.Err() == nil && deps.ready(requestCtx) == nil && ctx.Err() == nil
+	})
 	server := &http.Server{
-		Addr:              address,
+		Addr:              settings.HTTP.Listen,
 		Handler:           mux,
-		ReadHeaderTimeout: 3 * time.Second,
-		ReadTimeout:       3 * time.Second,
-		WriteTimeout:      3 * time.Second,
+		ReadHeaderTimeout: requestBudget,
+		ReadTimeout:       requestBudget,
+		WriteTimeout:      2 * requestBudget,
 		IdleTimeout:       60 * time.Second,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	listenDone := make(chan error, 1)
 	go func() {

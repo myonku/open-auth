@@ -1,0 +1,106 @@
+openapi: 3.1.0
+info:
+  title: OpenAuth M0
+  version: 0.1.0
+paths:
+  /health/live:
+    get:
+      summary: 检查进程存活
+      responses:
+        '200':
+          description: 进程可达
+          content:
+            text/plain:
+              schema: { type: string }
+    head:
+      summary: 检查进程存活状态
+      responses:
+        '200': { description: 进程可达 }
+  /health/ready:
+    get:
+      summary: 检查启动配置和主库就绪
+      responses:
+        '200':
+          description: 就绪
+          content:
+            text/plain:
+              schema: { type: string }
+        '503':
+          description: 未就绪
+          content:
+            text/plain:
+              schema: { type: string }
+    head:
+      summary: 读取就绪状态
+      responses:
+        '200': { description: 就绪 }
+        '503': { description: 未就绪 }
+  /v1/public/integration:
+    get:
+      summary: 读取接入文档目录
+      responses:
+        '200':
+          description: 公开文档清单
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, status, documents]
+                properties:
+                  version: { type: string, const: v1 }
+                  status: { type: string, const: draft }
+                  documents:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, title, path, content_type]
+                      properties:
+                        id: { type: string }
+                        title: { type: string }
+                        path: { type: string }
+                        content_type: { type: string }
+        '304': { $ref: '#/components/responses/NotModified' }
+    head:
+      summary: 读取接入文档目录元数据
+      responses:
+        '200': { $ref: '#/components/responses/DocumentMetadata' }
+        '304': { $ref: '#/components/responses/NotModified' }
+  /v1/public/integration/protocol.md:
+    get:
+      summary: 读取接入协议
+      responses:
+        '200': { $ref: '#/components/responses/Markdown' }
+        '304': { $ref: '#/components/responses/NotModified' }
+    head:
+      summary: 读取接入协议元数据
+      responses:
+        '200': { $ref: '#/components/responses/DocumentMetadata' }
+        '304': { $ref: '#/components/responses/NotModified' }
+  /v1/public/integration/guide.md:
+    get:
+      summary: 读取接入指南
+      responses:
+        '200': { $ref: '#/components/responses/Markdown' }
+        '304': { $ref: '#/components/responses/NotModified' }
+    head:
+      summary: 读取接入指南元数据
+      responses:
+        '200': { $ref: '#/components/responses/DocumentMetadata' }
+        '304': { $ref: '#/components/responses/NotModified' }
+components:
+  responses:
+    Markdown:
+      description: UTF-8 Markdown 文档
+      headers:
+        ETag: { schema: { type: string } }
+      content:
+        text/markdown:
+          schema: { type: string }
+    DocumentMetadata:
+      description: 文档元数据
+      headers:
+        ETag: { schema: { type: string } }
+    NotModified:
+      description: 文档内容未变更
