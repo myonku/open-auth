@@ -1,0 +1,45 @@
+name: open-auth-dev
+services:
+  mysql:
+    image: mysql:8.4.0
+    environment:
+      MYSQL_DATABASE: open_auth
+      MYSQL_ROOT_PASSWORD: ${OPEN_AUTH_DEV_MYSQL_ROOT_PASSWORD:-open-auth-dev-only}
+    ports:
+      - "127.0.0.1:${OPEN_AUTH_MYSQL_PORT:-13306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -uroot -h127.0.0.1 -Nse 'SELECT 1'"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  mongo:
+    image: mongo:9.0.4
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: openauth
+      MONGO_INITDB_ROOT_PASSWORD: ${OPEN_AUTH_DEV_MONGO_ROOT_PASSWORD:-open-auth-dev-only}
+      MONGO_INITDB_DATABASE: open_auth
+    ports:
+      - "127.0.0.1:${OPEN_AUTH_MONGO_PORT:-27018}:27017"
+    volumes:
+      - mongo-data:/data/db
+      - ./schemas/mongo/001_avatar.js:/docker-entrypoint-initdb.d/001_avatar.js:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          mongosh --quiet --username "$$MONGO_INITDB_ROOT_USERNAME"
+          --password "$$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin
+          "$$MONGO_INITDB_DATABASE" --eval "if (!db.getCollectionNames().includes('avatar_blob')) quit(1)"
+      interval: 3s
+      timeout: 5s
+      retries: 30
+  mailpit:
+    image: axllent/mailpit:v1.27.8
+    ports:
+      - "127.0.0.1:${OPEN_AUTH_SMTP_PORT:-11025}:1025"
+      - "127.0.0.1:${OPEN_AUTH_MAIL_UI_PORT:-18025}:8025"
+volumes:
+  mysql-data:
+  mongo-data:

@@ -1,0 +1,76 @@
+-- MySQL 8.4 / InnoDB. Apply in baseline.txt order.
+
+CREATE TABLE credential_action (
+  id BINARY(16) PRIMARY KEY,
+  account_id BINARY(16) NOT NULL,
+  purpose ENUM('activate','reset','bind','change','bootstrap') NOT NULL,
+  channel ENUM('email','in_person') NOT NULL,
+  fingerprint_version SMALLINT UNSIGNED NOT NULL CHECK (fingerprint_version>0),
+  digest BINARY(32) NOT NULL,
+  target_email VARCHAR(320) CHARACTER SET ascii COLLATE ascii_bin,
+  expected_account_version BIGINT UNSIGNED NOT NULL,
+  expected_email_version BIGINT UNSIGNED NOT NULL,
+  expected_auth_epoch BIGINT UNSIGNED NOT NULL,
+  expected_credential_epoch BIGINT UNSIGNED NOT NULL,
+  recovery_generation BIGINT UNSIGNED NOT NULL,
+  actor_id BINARY(16),
+  actor_duty_id BINARY(16),
+  acting_org_id BINARY(16),
+  reason VARCHAR(1000),
+  issued_by_operation_id BINARY(16) NOT NULL UNIQUE,
+  consumed_by_operation_id BINARY(16) UNIQUE,
+  created_at DATETIME(6) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  consumed_at DATETIME(6),
+  cancelled_at DATETIME(6),
+  live_slot TINYINT GENERATED ALWAYS AS (IF(consumed_at IS NULL AND cancelled_at IS NULL,1,NULL)) STORED,
+  UNIQUE (fingerprint_version,digest),
+  UNIQUE (account_id,purpose,live_slot),
+  KEY action_expiry (expires_at),
+  FOREIGN KEY (account_id) REFERENCES engine_subject(account_id),
+  FOREIGN KEY (actor_id) REFERENCES account(id),
+  FOREIGN KEY (actor_duty_id,actor_id,acting_org_id) REFERENCES admin_duty(id,account_id,org_id),
+  CHECK ((channel='email') = (target_email IS NOT NULL)),
+  CHECK (channel<>'in_person' OR (actor_id IS NOT NULL AND purpose IN ('activate','reset','bootstrap'))),
+  CHECK ((actor_duty_id IS NULL) = (acting_org_id IS NULL)),
+  CHECK (actor_duty_id IS NULL OR actor_id IS NOT NULL),
+  CHECK ((actor_id IS NULL AND reason IS NULL) OR (actor_id IS NOT NULL AND reason IS NOT NULL
+    AND CHAR_LENGTH(TRIM(reason))>0 AND actor_id<>account_id)),
+  CHECK (expires_at>created_at AND expires_at<=IF(purpose IN ('activate','bootstrap'),
+    TIMESTAMPADD(HOUR,24,created_at),TIMESTAMPADD(MINUTE,30,created_at))),
+  CHECK ((consumed_by_operation_id IS NULL) = (consumed_at IS NULL)),
+  CHECK (consumed_at IS NULL OR (cancelled_at IS NULL AND consumed_at>=created_at AND consumed_at<expires_at)),
+  CHECK (cancelled_at IS NULL OR cancelled_at>=created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE reauth_proof (
+  id BINARY(16) PRIMARY KEY,
+  account_id BINARY(16) NOT NULL,
+  sid BINARY(16) NOT NULL,
+  purpose VARCHAR(64) NOT NULL,
+  target_digest BINARY(32) NOT NULL,
+  fingerprint_version SMALLINT UNSIGNED NOT NULL CHECK (fingerprint_version>0),
+  digest BINARY(32) NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  consumed_at DATETIME(6),
+  UNIQUE (fingerprint_version,digest),
+  KEY reauth_expiry (expires_at),
+  FOREIGN KEY (sid,account_id) REFERENCES sso_session(sid,account_id),
+  CHECK (expires_at>created_at AND expires_at<=TIMESTAMPADD(MINUTE,5,created_at)),
+  CHECK (consumed_at IS NULL OR (consumed_at>=created_at AND consumed_at<expires_at))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE rate_limit_bucket (
+  purpose VARCHAR(64) NOT NULL,
+  fingerprint_version SMALLINT UNSIGNED NOT NULL CHECK (fingerprint_version>0),
+  bucket_digest BINARY(32) NOT NULL,
+  window_start DATETIME(6) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  blocked_until DATETIME(6),
+  PRIMARY KEY (purpose,fingerprint_version,bucket_digest),
+  KEY bucket_expiry (expires_at),
+  CHECK (expires_at>window_start),
+  CHECK (blocked_until IS NULL OR (blocked_until>=window_start AND blocked_until<=expires_at))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;

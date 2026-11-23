@@ -1,0 +1,6 @@
+.env
+.env.local
+/backend/open-auth
+/backend/open-auth.exe
+/web/frontend/dist/
+/web/frontend/node_modules/

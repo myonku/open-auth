@@ -1,0 +1,33 @@
+# Replace deployment placeholders and inject all referenced secrets.
+version = 1
+environment = "production"
+
+[http]
+listen = "127.0.0.1:8080"
+trusted_proxies = ["127.0.0.1/32"]
+
+[oidc]
+issuer = "https://auth.example.invalid"
+platform_client_id = "open-auth-platform"
+platform_audience = "open-auth-platform-api"
+platform_redirect_uri = "https://auth.example.invalid/oidc/callback"
+signing_keyring_ref = "env:OPEN_AUTH_SIGNING_KEYRING"
+
+[database]
+dsn_ref = "env:OPEN_AUTH_MYSQL_DSN"
+max_connections = 20
+
+[mongo]
+uri_ref = "env:OPEN_AUTH_MONGO_URI"
+database = "open_auth"
+
+[smtp]
+endpoint = "smtp.example.invalid:587"
+sender = "open-auth@example.invalid"
+public_action_origin = "https://auth.example.invalid"
+auth_ref = "env:OPEN_AUTH_SMTP_AUTH"
+require_tls = true
+
+[secrets]
+fingerprint_keyring_ref = "env:OPEN_AUTH_FINGERPRINT_KEYRING"
+envelope_key_ref = "env:OPEN_AUTH_ENVELOPE_KEY"

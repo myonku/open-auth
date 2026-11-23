@@ -1,0 +1,115 @@
+-- MySQL 8.4 / InnoDB. Apply in baseline.txt order.
+
+CREATE TABLE app_subject (
+  registration_id BINARY(16) NOT NULL,
+  account_id BINARY(16) NOT NULL,
+  external_subject VARCHAR(255) NOT NULL,
+  first_bound_at DATETIME(6) NOT NULL,
+  first_admitted_at DATETIME(6),
+  instant_cutoff BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (registration_id,account_id),
+  UNIQUE (registration_id,external_subject),
+  KEY affected_apps (account_id,registration_id),
+  FOREIGN KEY (registration_id) REFERENCES app_registration(id),
+  FOREIGN KEY (account_id) REFERENCES account(id),
+  CHECK (first_admitted_at IS NULL OR first_admitted_at>=first_bound_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+-- Bind the finalization receipt to the immutable engine issuance.
+CREATE TABLE issued_binding (
+  issuance_id BINARY(16) PRIMARY KEY,
+  account_id BINARY(16) NOT NULL,
+  client_id VARCHAR(255) NOT NULL,
+  registration_id BINARY(16),
+  stream_epoch BINARY(16),
+  issued_seq BIGINT UNSIGNED,
+  access_fingerprint_version SMALLINT UNSIGNED NOT NULL CHECK (access_fingerprint_version>0),
+  access_fingerprint BINARY(32) NOT NULL,
+  refresh_fingerprint_version SMALLINT UNSIGNED,
+  refresh_fingerprint BINARY(32),
+  previous_issuance_id BINARY(16) UNIQUE,
+  committed_at DATETIME(6) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  UNIQUE (access_fingerprint_version,access_fingerprint),
+  UNIQUE (refresh_fingerprint_version,refresh_fingerprint),
+  KEY binding_expiry (expires_at),
+  FOREIGN KEY (issuance_id) REFERENCES token_issuance(id),
+  FOREIGN KEY (client_id) REFERENCES oidc_client(id),
+  FOREIGN KEY (account_id) REFERENCES account(id),
+  FOREIGN KEY (registration_id,account_id) REFERENCES app_subject(registration_id,account_id),
+  FOREIGN KEY (previous_issuance_id) REFERENCES issued_binding(issuance_id),
+  CHECK (previous_issuance_id IS NULL OR previous_issuance_id<>issuance_id),
+  CHECK ((registration_id IS NULL) = (issued_seq IS NULL)),
+  CHECK ((registration_id IS NULL) = (stream_epoch IS NULL)),
+  CHECK ((refresh_fingerprint IS NULL) = (refresh_fingerprint_version IS NULL)),
+  CHECK (refresh_fingerprint_version IS NULL OR refresh_fingerprint_version>0),
+  CHECK (expires_at>committed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE admission (
+  id BINARY(16) PRIMARY KEY,
+  fingerprint_version SMALLINT UNSIGNED NOT NULL CHECK (fingerprint_version>0),
+  ref_digest BINARY(32) NOT NULL,
+  registration_id BINARY(16) NOT NULL,
+  account_id BINARY(16) NOT NULL,
+  issuance_id BINARY(16),
+  previous_id BINARY(16) UNIQUE,
+  recovery_generation BIGINT UNSIGNED NOT NULL,
+  stream_epoch BINARY(16) NOT NULL,
+  admitted_seq BIGINT UNSIGNED NOT NULL,
+  confirmed_at DATETIME(6) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  UNIQUE (fingerprint_version,ref_digest),
+  UNIQUE (registration_id,account_id,id),
+  KEY admission_expiry (expires_at),
+  FOREIGN KEY (registration_id,account_id) REFERENCES app_subject(registration_id,account_id),
+  FOREIGN KEY (issuance_id) REFERENCES issued_binding(issuance_id),
+  CHECK ((issuance_id IS NULL) <> (previous_id IS NULL)),
+  CHECK (previous_id IS NULL OR previous_id<>id),
+  CHECK (expires_at>confirmed_at AND expires_at<=TIMESTAMPADD(HOUR,12,confirmed_at))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE platform_login_transaction (
+  id BINARY(16) PRIMARY KEY,
+  fingerprint_version SMALLINT UNSIGNED NOT NULL CHECK (fingerprint_version>0),
+  transaction_digest BINARY(32) NOT NULL,
+  state_digest BINARY(32) NOT NULL,
+  nonce_digest BINARY(32) NOT NULL,
+  pkce_envelope JSON,
+  return_path VARCHAR(1024) NOT NULL,
+  recovery_generation BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  consumed_at DATETIME(6),
+  UNIQUE (fingerprint_version,transaction_digest),
+  KEY login_transaction_expiry (expires_at),
+  CHECK (expires_at>created_at AND expires_at<=TIMESTAMPADD(MINUTE,10,created_at)),
+  CHECK (pkce_envelope IS NULL OR JSON_TYPE(pkce_envelope)='OBJECT'),
+  CHECK ((consumed_at IS NULL) = (pkce_envelope IS NOT NULL)),
+  CHECK (consumed_at IS NULL OR (consumed_at>=created_at AND consumed_at<expires_at))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
+
+CREATE TABLE management_session (
+  id BINARY(16) PRIMARY KEY,
+  account_id BINARY(16) NOT NULL,
+  sid BINARY(16) NOT NULL,
+  issuance_id BINARY(16) NOT NULL UNIQUE,
+  fingerprint_version SMALLINT UNSIGNED NOT NULL CHECK (fingerprint_version>0),
+  cookie_digest BINARY(32) NOT NULL,
+  csrf_fingerprint_version SMALLINT UNSIGNED NOT NULL CHECK (csrf_fingerprint_version>0),
+  csrf_digest BINARY(32) NOT NULL,
+  session_epoch BIGINT UNSIGNED NOT NULL,
+  recovery_generation BIGINT UNSIGNED NOT NULL,
+  authenticated_at DATETIME(6) NOT NULL,
+  created_at DATETIME(6) NOT NULL,
+  expires_at DATETIME(6) NOT NULL,
+  ended_at DATETIME(6),
+  UNIQUE (fingerprint_version,cookie_digest),
+  KEY management_session_account (account_id,expires_at),
+  KEY management_session_expiry (expires_at),
+  FOREIGN KEY (sid,account_id) REFERENCES sso_session(sid,account_id),
+  FOREIGN KEY (issuance_id) REFERENCES issued_binding(issuance_id),
+  CHECK (created_at>=authenticated_at),
+  CHECK (expires_at>created_at AND expires_at<=TIMESTAMPADD(HOUR,12,authenticated_at)),
+  CHECK (ended_at IS NULL OR ended_at>=created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;

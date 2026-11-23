@@ -1,0 +1,13 @@
+001_organization.sql
+002_account.sql
+003_relationship.sql
+004_approval.sql
+005_email.sql
+006_registration.sql
+007_grant.sql
+008_authentication.sql
+009_credentials.sql
+010_platform_access.sql
+011_delivery.sql
+012_mail_profile_audit.sql
+013_receipts_recovery.sql

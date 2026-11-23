@@ -1,0 +1,16 @@
+# EA-01 OIDC与登录域
+
+领域契约 1.1 · 2026-11-17。对外只经G固定路由，具体端点由最终discovery发布。[E-01](../E-01-认证引擎接入设计.md)定义实现范围。
+
+| 域能力 | 调用方/证明 | 成功与失败语义 |
+| --- | --- | --- |
+| discovery/JWKS | 公开读取 | 固定issuer、真实能力、公钥；无私钥或内网控制地址 |
+| authorize | 浏览器，固定client/redirect、state/nonce、PKCE S256 | 登录或复用SSO后一次code；invalid redirect不跳输入URL |
+| login | E 交互会话、登录名或已验证邮箱、密码及 CSRF | 验证密码/状态/epoch/限流，创建sid；未知标识和密码错误提示一致 |
+| token | 后端client_secret_basic + code/verifier或refresh | G编排门禁，E执行协议；只释放A已绑定结果 |
+| userinfo | 访问token | G先查A当前有效绑定，E只返回sub，非人员查询 |
+| central logout | 当前sid、显式POST与CSRF | 终止当前sid及family；允许受控已登记回跳，无任意重定向 |
+
+ID token用于登录身份验证，aud=client_id；访问token受众=本应用API。默认scope只有openid，不承诺email/profile/offline_access；刷新按受控client策略发放，不超过原中央截止。外部OAuth错误原生返回，业务API JSON规则不污染协议。
+
+G专用内部能力：PrepareExchange、Exchange、QueryIssuanceStatus、验证凭据行动。Prepare不消费，Exchange必须重验；返回签发关联与实际响应摘要供G/A核对。不存在无门禁公开token入口或任意用户token签发能力。

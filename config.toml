@@ -1,0 +1,32 @@
+# Development configuration for a single backend.
+version = 1
+environment = "development"
+
+[http]
+listen = "127.0.0.1:8080"
+trusted_proxies = []
+
+[oidc]
+issuer = "http://localhost:8080"
+platform_client_id = "open-auth-platform"
+platform_audience = "open-auth-platform-api"
+platform_redirect_uri = "http://localhost:8080/oidc/callback"
+signing_keyring_ref = "env:OPEN_AUTH_SIGNING_KEYRING"
+
+[database]
+dsn_ref = "env:OPEN_AUTH_MYSQL_DSN"
+max_connections = 20
+
+[mongo]
+uri_ref = "env:OPEN_AUTH_MONGO_URI"
+database = "open_auth"
+
+[smtp]
+endpoint = "127.0.0.1:11025"
+sender = "open-auth@localhost"
+public_action_origin = "http://localhost:8080"
+require_tls = false
+
+[secrets]
+fingerprint_keyring_ref = "env:OPEN_AUTH_FINGERPRINT_KEYRING"
+envelope_key_ref = "env:OPEN_AUTH_ENVELOPE_KEY"
