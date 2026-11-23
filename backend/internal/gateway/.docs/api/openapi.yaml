@@ -1,8 +1,165 @@
 openapi: 3.1.0
 info:
-  title: OpenAuth M0
-  version: 0.1.0
+  title: OpenAuth M1
+  version: 0.2.0
+  description: OIDC 与准入路径在本地 M1 夹具启用后注册。探针和接入文档始终提供。
 paths:
+  /.well-known/openid-configuration:
+    get:
+      summary: 读取固定 issuer 的 OIDC 元数据
+      responses:
+        '200':
+          description: OIDC Discovery 元数据，包含授权、令牌、用户信息和 JWKS URL
+          content:
+            application/json:
+              schema: { type: object }
+  /oidc/jwks:
+    get:
+      summary: 读取已发布的 RS256 公钥
+      responses:
+        '200':
+          description: JWK Set，缓存最多 300 秒
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys: { type: array, items: { type: object } }
+        '503': { $ref: '#/components/responses/ProtocolError' }
+  /oidc/authorize:
+    get:
+      summary: 授权码交互
+      parameters:
+        - { name: client_id, in: query, required: true, schema: { type: string } }
+        - { name: redirect_uri, in: query, required: true, schema: { type: string, format: uri } }
+        - { name: response_type, in: query, required: true, schema: { const: code } }
+        - { name: scope, in: query, required: true, schema: { const: openid } }
+        - { name: state, in: query, required: true, schema: { type: string, minLength: 8, maxLength: 512 } }
+        - { name: nonce, in: query, required: true, schema: { type: string, minLength: 8, maxLength: 512 } }
+        - { name: code_challenge, in: query, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
+        - { name: code_challenge_method, in: query, required: true, schema: { const: S256 } }
+        - { name: prompt, in: query, schema: { enum: [login, none] } }
+        - { name: response_mode, in: query, schema: { const: query } }
+      responses:
+        '200': { description: 登录页面和限时交互 Cookie }
+        '303': { description: 重定向到已登记回调，携带 code 和 state 或 login_required 和 state }
+        '400': { $ref: '#/components/responses/ProtocolError' }
+        '401': { $ref: '#/components/responses/ProtocolError' }
+        '503': { $ref: '#/components/responses/ProtocolError' }
+  /oidc/login:
+    post:
+      summary: 向引擎提交登录表单
+      description: 交互字段必须匹配引擎交互 Cookie。登录成功设置中央 SSO Cookie。
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [interaction, username, password]
+              properties:
+                interaction: { type: string }
+                username: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '303': { description: 重定向到已登记回调 }
+        '400': { $ref: '#/components/responses/ProtocolError' }
+        '401': { description: 登录失败页面 }
+        '429': { $ref: '#/components/responses/ProtocolError' }
+        '503': { $ref: '#/components/responses/ProtocolError' }
+  /oidc/token:
+    post:
+      summary: 通过平台门禁的授权码兑换和刷新
+      security: [{ ClientSecretBasic: [] }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [grant_type, code, redirect_uri, code_verifier]
+                  properties:
+                    grant_type: { const: authorization_code }
+                    code: { type: string }
+                    redirect_uri: { type: string, format: uri }
+                    code_verifier: { type: string, minLength: 43, maxLength: 128 }
+                - type: object
+                  additionalProperties: false
+                  required: [grant_type, refresh_token]
+                  properties:
+                    grant_type: { const: refresh_token }
+                    refresh_token: { type: string }
+      responses:
+        '200':
+          description: 门禁已提交绑定，返回一次协议响应
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, refresh_token, token_type, expires_in, scope]
+                properties:
+                  access_token: { type: string }
+                  refresh_token: { type: string }
+                  id_token: { type: string, description: 授权码兑换时返回 }
+                  token_type: { const: Bearer }
+                  expires_in: { type: integer, minimum: 0, maximum: 300 }
+                  scope: { const: openid }
+        '400': { $ref: '#/components/responses/ProtocolError' }
+        '401': { $ref: '#/components/responses/ProtocolError' }
+        '503': { $ref: '#/components/responses/ProtocolError' }
+  /oidc/userinfo:
+    get:
+      summary: 读取有效用户访问令牌的主体
+      security: [{ UserAccessToken: [] }]
+      responses:
+        '200':
+          description: 当前绑定的主体
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sub]
+                properties:
+                  sub: { type: string }
+        '401': { $ref: '#/components/responses/ProtocolError' }
+        '503': { $ref: '#/components/responses/ProtocolError' }
+  /v1/application/admissions:
+    post:
+      summary: 应用后端首次在线准入
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [access_token]
+              additionalProperties: false
+              properties:
+                access_token: { type: string }
+      responses:
+        '200':
+          description: 本登记主体、准入引用与原始水位
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuer, sub, registration_id, stream_epoch, admitted_seq, admission_ref, expires_at]
+                properties:
+                  issuer: { type: string }
+                  sub: { type: string }
+                  registration_id: { type: string, format: uuid }
+                  stream_epoch: { type: string, format: uuid }
+                  admitted_seq: { type: string, pattern: '^[0-9]+$' }
+                  admission_ref: { type: string }
+                  expires_at: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BusinessError' }
+        '401': { $ref: '#/components/responses/BusinessError' }
+        '403': { $ref: '#/components/responses/BusinessError' }
+        '503': { $ref: '#/components/responses/BusinessError' }
   /health/live:
     get:
       summary: 检查进程存活
@@ -90,7 +247,36 @@ paths:
         '200': { $ref: '#/components/responses/DocumentMetadata' }
         '304': { $ref: '#/components/responses/NotModified' }
 components:
+  securitySchemes:
+    ClientSecretBasic: { type: http, scheme: basic }
+    UserAccessToken: { type: http, scheme: bearer, bearerFormat: JWT }
+    ApplicationCredential: { type: http, scheme: bearer }
   responses:
+    ProtocolError:
+      description: OAuth 或 OIDC 错误
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string }
+    BusinessError:
+      description: 应用接口错误，APP_CREDENTIAL_INVALID 仅表示登记凭证错误
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, request_id]
+            properties:
+              error:
+                type: object
+                required: [code, message, retryable]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  retryable: { type: boolean }
+              request_id: { type: string, format: uuid }
     Markdown:
       description: UTF-8 Markdown 文档
       headers:

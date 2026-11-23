@@ -2,7 +2,7 @@
 
 OpenAuth 是面向内部业务系统的统一认证接入平台，为员工和内部 Web 应用提供统一账号、单点登录、应用准入与组织管理。业务系统通过 OpenID Connect 接入，并管理自身的角色和操作权限。员工可使用独立登录名，邮箱选填。
 
-M0 提供 Go 单体启动、配置和秘密校验、运行探针、MySQL 空库初始化、MongoDB 头像存储配置、公开接入文档和前端预览。业务接口、认证流程和正式部署随 M1–M5 实现。
+M0 提供 Go 单体启动、配置和秘密校验、运行探针、数据库基线、接入文档和前端预览。M1 使用开发夹具贯通 OIDC 授权码、PKCE、刷新轮换与平台门禁。实际组织授权、管理员初始化和正式部署随 M2–M5 交付。
 
 ## 本地开发
 
@@ -27,6 +27,8 @@ go run ./cmd/open-auth serve -config ../config.toml
 `check-config` 检查配置和秘密引用格式。`serve` 读取秘密并检查运行配置。默认可访问 [存活探针](http://localhost:8080/health/live)、[就绪探针](http://localhost:8080/health/ready)和[接入文档目录](http://localhost:8080/v1/public/integration)。开发脚本只为当前会话填充缺失的环境变量。自定义 Compose 的端口和开发密码时，也将这些覆盖导入运行后端的 PowerShell 会话，或直接设置后端连接环境变量。
 
 在 web/frontend 下运行 npm ci，再用 npm run dev 查看控制台基线，用 npm run build 生成 dist。 [前端开发说明](web/frontend/README.md) · [部署设计](.docs/S-08-工程布局与部署单元.md)
+
+M1 的运行参数、夹具和可重复验收命令见 [M1 本地验收](deploy/m1-local.md)。
 
 从[文档导航与阅读顺序](.docs/README.md)开始。单体和邮箱变更的决策及工程差距见[S-13](.docs/S-13-设计决策与现状衔接.md)。
 

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -95,35 +94,4 @@ func ReadBase64Key(ref, purpose string) ([]byte, error) {
 		return nil, errors.New("secret must encode a 256-bit key in padded Base64")
 	}
 	return decoded, nil
-}
-
-// CheckFingerprintKeyring validates the v1, versioned HMAC root keys.
-func CheckFingerprintKeyring(ref string) error {
-	data, err := ReadSecret(ref, "fingerprint-keyring")
-	if err != nil {
-		return err
-	}
-	defer clear(data)
-	var ring struct {
-		Version int               `json:"v"`
-		Active  uint16            `json:"active_version"`
-		Keys    map[string][]byte `json:"keys"`
-	}
-	if err := json.Unmarshal(data, &ring, json.RejectUnknownMembers(true)); err != nil {
-		return errors.New("invalid fingerprint keyring JSON")
-	}
-	if ring.Version != 1 || ring.Active == 0 || len(ring.Keys) == 0 {
-		return errors.New("invalid fingerprint keyring version or active key")
-	}
-	if _, ok := ring.Keys[strconv.Itoa(int(ring.Active))]; !ok {
-		return errors.New("active fingerprint key is missing")
-	}
-	for version, key := range ring.Keys {
-		defer clear(key)
-		number, err := strconv.ParseUint(version, 10, 16)
-		if err != nil || number == 0 || strconv.FormatUint(number, 10) != version || len(key) != 32 {
-			return errors.New("invalid fingerprint key or version")
-		}
-	}
-	return nil
 }

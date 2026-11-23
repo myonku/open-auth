@@ -14,3 +14,5 @@
 ID token用于登录身份验证，aud=client_id；访问token受众=本应用API。默认scope只有openid，不承诺email/profile/offline_access；刷新按受控client策略发放，不超过原中央截止。外部OAuth错误原生返回，业务API JSON规则不污染协议。
 
 G专用内部能力：PrepareExchange、Exchange、QueryIssuanceStatus、验证凭据行动。Prepare不消费，Exchange必须重验；返回签发关联与实际响应摘要供G/A核对。不存在无门禁公开token入口或任意用户token签发能力。
+
+M1 的 PrepareExchange 在账号锁下校验协议输入，遇到通过客户端认证且已消费的刷新材料时提交 family 终止和审计。随后 Exchange 在同一锁顺序下重新读取码或刷新记录。Fosite Store 从这些行还原请求，消费、新后继、JWT 关联和审计由外层事务统一提交。Finalize 使用另一个事务核对实际签名、绑定、当前资格和代次。[M1 本地验收](../../../../../deploy/m1-local.md)

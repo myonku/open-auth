@@ -25,21 +25,28 @@ import (
 const schemaBaseline = 2
 
 type dependencies struct {
-	db         *sql.DB
-	mongo      *mongo.Client
-	avatarDB   *mongo.Database
-	signing    engine.SigningReadiness
-	production bool
-	smtp       mailProbe
+	db           *sql.DB
+	mongo        *mongo.Client
+	avatarDB     *mongo.Database
+	signing      engine.SigningReadiness
+	fingerprints config.Fingerprints
+	production   bool
+	oidc         *engine.Service
+	smtp         mailProbe
 }
 
-func openDependencies(c config.Settings) (*dependencies, error) {
+func openDependencies(c config.Settings, m1 bool) (*dependencies, error) {
 	production := c.Environment == "production"
-	signing, err := engine.CheckSigningConfiguration(c.OIDC.SigningKeyringRef)
-	if err != nil {
-		return nil, fmt.Errorf("oidc.signing_keyring_ref: %w", err)
+	var signing engine.SigningReadiness
+	if !m1 {
+		var err error
+		signing, err = engine.CheckSigningConfiguration(c.OIDC.SigningKeyringRef)
+		if err != nil {
+			return nil, fmt.Errorf("oidc.signing_keyring_ref: %w", err)
+		}
 	}
-	if err := config.CheckFingerprintKeyring(c.Secrets.FingerprintKeyringRef); err != nil {
+	fingerprints, err := config.ReadFingerprints(c.Secrets.FingerprintKeyringRef)
+	if err != nil {
 		return nil, fmt.Errorf("secrets.fingerprint_keyring_ref: %w", err)
 	}
 	envelopeKey, err := config.ReadBase64Key(c.Secrets.EnvelopeKeyRef, "mail-envelope-key")
@@ -62,7 +69,7 @@ func openDependencies(c config.Settings) (*dependencies, error) {
 	}
 	return &dependencies{
 		db: db, mongo: avatars, avatarDB: avatars.Database(c.Mongo.Database),
-		signing: signing, production: production, smtp: mail,
+		signing: signing, fingerprints: fingerprints, production: production, smtp: mail,
 	}, nil
 }
 
@@ -121,18 +128,28 @@ func openMongo(c config.Settings, production bool) (*mongo.Client, error) {
 }
 
 func (d *dependencies) ready(ctx context.Context) error {
-	var version int
-	if err := d.db.QueryRowContext(ctx, "SELECT baseline_version FROM schema_baseline WHERE singleton = 1").Scan(&version); err != nil {
-		return errors.New("MySQL or schema baseline is unavailable")
+	if err := d.checkSchema(ctx); err != nil {
+		return err
 	}
-	if version != schemaBaseline {
-		return errors.New("unexpected MySQL schema baseline version")
+	if d.oidc != nil {
+		return d.oidc.CheckSigningReadiness(ctx)
 	}
 	if err := d.signing.Check(ctx, d.db, d.production); err != nil {
 		return err
 	}
 	if d.production {
 		return authenticator.CheckInitialization(ctx, d.db)
+	}
+	return nil
+}
+
+func (d *dependencies) checkSchema(ctx context.Context) error {
+	var version int
+	if err := d.db.QueryRowContext(ctx, "SELECT baseline_version FROM schema_baseline WHERE singleton = 1").Scan(&version); err != nil {
+		return errors.New("MySQL or schema baseline is unavailable")
+	}
+	if version != schemaBaseline {
+		return errors.New("unexpected MySQL schema baseline version")
 	}
 	return nil
 }

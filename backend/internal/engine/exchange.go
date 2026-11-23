@@ -29,6 +29,9 @@ type ExchangeRequest struct {
 type PreparedExchange struct {
 	ClientID            string
 	ClientConfigVersion uint64
+	SessionID           string
+	RefreshFamilyID     string
+	RefreshID           string
 	ExpiresAt           time.Time
 	requestBinding      [32]byte
 }
