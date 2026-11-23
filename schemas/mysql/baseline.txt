@@ -11,3 +11,4 @@
 011_delivery.sql
 012_mail_profile_audit.sql
 013_receipts_recovery.sql
+014_platform_workflows.sql

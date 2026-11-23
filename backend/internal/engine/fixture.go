@@ -27,7 +27,7 @@ func (s *Service) SeedFixture(ctx context.Context, tx *sql.Tx, account uuid.UUID
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO password_credential (account_id,password_hash,hash_version,updated_at)
-		VALUES (?,?,1,UTC_TIMESTAMP(6))`, account[:], fixturePasswordHash(password))
+		VALUES (?,?,1,UTC_TIMESTAMP(6))`, account[:], passwordHash(password))
 	if err != nil {
 		return err
 	}

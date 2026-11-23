@@ -2,31 +2,15 @@
 
 OpenAuth 是面向内部业务系统的统一认证接入平台，为员工和内部 Web 应用提供统一账号、单点登录、应用准入与组织管理。业务系统通过 OpenID Connect 接入，并管理自身的角色和操作权限。员工可使用独立登录名，邮箱选填。
 
-M0 提供 Go 单体启动、配置和秘密校验、运行探针、数据库基线、接入文档和前端预览。M1 使用开发夹具贯通 OIDC 授权码、PKCE、刷新轮换与平台门禁。实际组织授权、管理员初始化和正式部署随 M2–M5 交付。
+M2 提供真实账号与组织审批、应用授权来源、可选邮箱、凭据恢复和首版管理终端。平台通过同源会话使用 OIDC，业务应用继续使用独立登记、凭证和准入。
 
 ## 本地开发
 
-在仓库根目录启动 MySQL、MongoDB、Mailpit 并导入 MySQL 空库基线。MongoDB 首次创建卷时自动初始化头像集合。
+用 Docker Compose 启动 MySQL、MongoDB 和 Mailpit，构建前端并启动 Go 单体。新开 M2 开发库、管理员初始化与升级步骤见 [M2 本地运行与验收](deploy/m2-local.md)。
 
-```powershell
-docker compose -f compose.dev.yaml up -d --wait
-pwsh -NoProfile -File scripts/db/init-local.ps1
-```
+默认入口为 [OpenAuth 管理终端](http://localhost:8080/)，运维可查看 [存活探针](http://localhost:8080/health/live) 和 [就绪探针](http://localhost:8080/health/ready)。业务应用文档由同一进程提供。 [接入文档目录](http://localhost:8080/v1/public/integration)
 
-默认本地端口为 MySQL 13306、MongoDB 27018、SMTP 11025 和 Mailpit Web 18025。端口覆盖见 [.env.example](.env.example)。Compose 使用开发凭据并绑定回环，初始化脚本对已有表的库会退出。
-
-在仓库根目录准备当前 PowerShell 会话的开发秘密，再启动后端。
-
-```powershell
-. ./scripts/dev/set-local-env.ps1
-Set-Location backend
-go run ./cmd/open-auth check-config -config ../config.toml
-go run ./cmd/open-auth serve -config ../config.toml
-```
-
-`check-config` 检查配置和秘密引用格式。`serve` 读取秘密并检查运行配置。默认可访问 [存活探针](http://localhost:8080/health/live)、[就绪探针](http://localhost:8080/health/ready)和[接入文档目录](http://localhost:8080/v1/public/integration)。开发脚本只为当前会话填充缺失的环境变量。自定义 Compose 的端口和开发密码时，也将这些覆盖导入运行后端的 PowerShell 会话，或直接设置后端连接环境变量。
-
-在 web/frontend 下运行 npm ci，再用 npm run dev 查看控制台基线，用 npm run build 生成 dist。 [前端开发说明](web/frontend/README.md) · [部署设计](.docs/S-08-工程布局与部署单元.md)
+Compose 默认端口为 MySQL 13306、MongoDB 27018、SMTP 11025 和 Mailpit Web 18025，全部绑定本地回环。 [端口覆盖](.env.example) · [前端开发说明](web/frontend/README.md) · [部署设计](.docs/S-08-工程布局与部署单元.md)
 
 M1 的运行参数、夹具和可重复验收命令见 [M1 本地验收](deploy/m1-local.md)。
 

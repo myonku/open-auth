@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidatePattern('^open_auth_m1(?:_[a-z0-9_]{1,48})?$')]
+    [ValidatePattern('^open_auth_m[12](?:_[a-z0-9_]{1,48})?$')]
     [string]$Database
 )
 
@@ -14,7 +14,7 @@ if ($Database) {
     $serverMysql = 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysql -uroot --batch'
     "CREATE DATABASE IF NOT EXISTS $Database;" | & docker @compose @exec mysql sh -c $serverMysql
     if ($LASTEXITCODE -ne 0) {
-        throw 'Could not create the local M1 database.'
+        throw 'Could not create the local milestone database.'
     }
     $exec += @('-e', "MYSQL_DATABASE=$Database")
 }
@@ -43,7 +43,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 $baselineVersion = 'SELECT baseline_version FROM schema_baseline WHERE singleton=1;' |
     & docker @compose @exec mysql sh -c $mysql
-if ($LASTEXITCODE -ne 0 -or $baselineVersion -ne '2') {
-    throw 'Could not verify baseline version 2.'
+if ($LASTEXITCODE -ne 0 -or $baselineVersion -ne '3') {
+    throw 'Could not verify baseline version 3.'
 }
-Write-Output 'MySQL baseline version 2 applied.'
+Write-Output 'MySQL baseline version 3 applied.'

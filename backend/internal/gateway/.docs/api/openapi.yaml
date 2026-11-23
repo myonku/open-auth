@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: OpenAuth M1
-  version: 0.2.0
-  description: OIDC 与准入路径在本地 M1 夹具启用后注册。探针和接入文档始终提供。
+  title: OpenAuth
+  version: 0.3.0
+  description: M2 平台接口、OpenID Connect 和应用准入。登录回调路径以部署配置为准。
 paths:
   /.well-known/openid-configuration:
     get:
@@ -246,8 +246,589 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/DocumentMetadata' }
         '304': { $ref: '#/components/responses/NotModified' }
+  /platform/login:
+    get:
+      summary: "发起有状态的平台登录"
+      parameters:
+        - {"name": "return", "in": "query", "schema": {"enum": ["/account", "/organizations", "/approvals", "/applications"]}}
+      responses:
+        '303': {"description": "设置登录事务 Cookie 并跳转到 OIDC 授权"}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /oidc/callback:
+    get:
+      summary: "消费登录事务并建立平台会话"
+      parameters:
+        - {"name": "state", "in": "query", "schema": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}, "required": true}
+        - {"name": "code", "in": "query", "schema": {"type": "string"}, "required": true}
+      responses:
+        '303': {"description": "设平台会话与 CSRF Cookie 并跳回允许的站内路径"}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /oidc/logout:
+    get:
+      summary: "查看中央退出确认页"
+      responses:
+        '200': {"description": "确认页"}
+        '303': {"description": "未登录，返回首页"}
+    post:
+      summary: "结束当前浏览器中央登录会话"
+      requestBody: {"required": true, "content": {"application/x-www-form-urlencoded": {"schema": {"type": "object", "additionalProperties": false, "required": ["confirmation"], "properties": {"confirmation": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}}}}}}
+      responses:
+        '303': {"description": "清除中央与平台 Cookie 并返回首页"}
+        '400': {"$ref": "#/components/responses/ProtocolError"}
+  /v1/platform/logout:
+    post:
+      summary: "结束本浏览器的平台与中央会话"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      responses:
+        '204': {"description": "操作结果"}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/me:
+    get:
+      summary: "读取当前账号、成员关系和职责"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ManagementProfile"}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/directory:
+    get:
+      summary: "读取可选组织目录"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/organizations:
+    get:
+      summary: "列出当前范围内的组织概要"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+      parameters:
+        - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+    post:
+      summary: "邀请基地首任管理员或创建子组织"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["name", "kind", "candidate_id"], "properties": {"name": {"type": "string"}, "kind": {"enum": ["base", "department", "subdepartment", "group"]}, "candidate_id": {"type": "string", "format": "uuid"}, "parent_id": {"type": "string", "format": "uuid"}, "initial_membership": {"type": "boolean"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/accounts:
+    get:
+      summary: "分页列出直属成员或系统账号目录"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "object", "properties": {"data": {"type": "array", "items": {"$ref": "#/components/schemas/Member"}}, "next_cursor": {"type": "string"}}, "required": ["data"]}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+      parameters:
+        - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+        - {"name": "cursor", "in": "query", "schema": {"type": "string"}}
+    post:
+      summary: "创建待激活账号"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["display_name", "reason"], "properties": {"display_name": {"type": "string"}, "email": {"type": "string"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/duties:
+    get:
+      summary: "查看组织职责"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Member"}}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+      parameters:
+        - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+    post:
+      summary: "增任、免职或原子交接"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["organization_id", "reason"], "properties": {"organization_id": {"type": "string", "format": "uuid"}, "candidate_id": {"type": "string", "format": "uuid"}, "remove_duty_id": {"type": "string", "format": "uuid"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/requests:
+    get:
+      summary: "读取本人申请与当前可审批步骤"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/ApprovalView"}}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+      parameters:
+        - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+  /v1/management/registrations:
+    get:
+      summary: "查看应用登记"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/ApplicationView"}}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+      parameters:
+        - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+    post:
+      summary: "登记应用并一次交付两种秘密"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["base_id", "app_key", "name", "client_id", "audience", "redirect_uri", "ttl_seconds", "reason"], "properties": {"base_id": {"type": "string", "format": "uuid"}, "app_key": {"type": "string"}, "name": {"type": "string"}, "client_id": {"type": "string"}, "audience": {"type": "string"}, "redirect_uri": {"type": "string", "format": "uri"}, "ttl_seconds": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/registrations/{id}/sources:
+    get:
+      summary: "查看本登记可见授权来源"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/SourceView"}}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+      parameters:
+        - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
+        - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+  /v1/management/operations/{id}:
+    get:
+      summary: "读取原操作者的脱敏回执"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+      parameters:
+        - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
+  /v1/management/operations/by-key/{key}:
+    get:
+      summary: "按原幂等键查原操作者回执"
+      security: [{"PlatformCookie": []}]
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+      parameters:
+        - {"name": "key", "in": "path", "schema": {"type": "string"}, "required": true}
+  /v1/registration/organizations:
+    get:
+      summary: "查看开放的基地及部门目录"
+      security: []
+      responses:
+        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Organization"}}}}}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/organizations/{id}:
+    post:
+      summary: "更名或归档组织"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["expected_version", "reason"], "properties": {"name": {"type": "string"}, "archive": {"type": "boolean"}, "expected_version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/memberships:
+    post:
+      summary: "直接新增或结束直属关系"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["acting_org_id", "account_id", "reason"], "properties": {"account_id": {"type": "string", "format": "uuid"}, "membership_id": {"type": "string", "format": "uuid"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/membership-requests:
+    post:
+      summary: "发起成员或卸任申请"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["kind", "reason"], "properties": {"kind": {"enum": ["join", "leave", "transfer", "assign_child", "resign"]}, "target_org_id": {"type": "string", "format": "uuid"}, "old_membership_id": {"type": "string", "format": "uuid"}, "duty_id": {"type": "string", "format": "uuid"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/requests/{id}/decisions:
+    post:
+      summary: "处理审批步骤、接受邀请或撤回"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["decision", "expected_version", "reason"], "properties": {"decision": {"enum": ["approve", "reject", "withdraw", "accept"]}, "side": {"type": "string"}, "expected_version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/accounts/{id}/status:
+    post:
+      summary: "冻结、解冻、停用或恢复"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["state", "expected_version", "reason"], "properties": {"state": {"enum": ["active", "disabled"]}, "frozen": {"type": "boolean"}, "immediate": {"type": "boolean"}, "expected_version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/accounts/{id}/credential-actions:
+    post:
+      summary: "发起激活或重置行动"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["purpose", "channel", "identity_verified", "current_password", "reason"], "properties": {"purpose": {"enum": ["activate", "reset", "change"]}, "channel": {"enum": ["email", "in_person"]}, "identity_verified": {"const": true}, "current_password": {"type": "string", "format": "password"}, "email": {"type": "string", "format": "email"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/me/profile:
+    post:
+      summary: "更新本人显示名或联系电话"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["display_name", "expected_version"], "properties": {"display_name": {"type": "string"}, "phone": {"type": "string"}, "expected_version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/grants:
+    post:
+      summary: "从选定分发来源派生授权"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["acting_org_id", "registration_id", "upstream_id", "target_org_id", "kind", "reason"], "properties": {"registration_id": {"type": "string", "format": "uuid"}, "upstream_id": {"type": "string", "format": "uuid"}, "target_org_id": {"type": "string", "format": "uuid"}, "membership_id": {"type": "string", "format": "uuid"}, "kind": {"enum": ["distribution", "org_use", "member_use"]}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/grants/{id}/revoke:
+    post:
+      summary: "撤销指定来源及依赖分支"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["reason"], "properties": {"immediate": {"type": "boolean"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/credentials/password:
+    post:
+      summary: "验证原密码后更新本人密码"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["current_password", "new_password"], "properties": {"current_password": {"type": "string", "format": "password"}, "new_password": {"type": "string", "format": "password"}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/credentials/email-verifications:
+    post:
+      summary: "验证本人密码并发起新邮箱验证"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["email", "current_password"], "properties": {"email": {"type": "string", "format": "email"}, "current_password": {"type": "string", "format": "password"}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/credentials/email-binding:
+    post:
+      summary: "验证后绑定新邮箱或解除旧绑定"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["current_password"], "properties": {"current_password": {"type": "string", "format": "password"}, "email": {"type": "string", "format": "email"}, "verification_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/registration/email-verifications:
+    post:
+      summary: "统一受理注册验证请求"
+      security: []
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["email"], "properties": {"email": {"type": "string", "format": "email"}}}}}}
+      responses:
+        '202': {"description": "持久受理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/registration/requests:
+    post:
+      summary: "持邮箱验证码提交申请"
+      security: []
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["organization_id", "display_name", "verification_code"], "properties": {"organization_id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "verification_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}}}}}}
+      responses:
+        '202': {"description": "持久受理", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/registration/requests/withdraw:
+    post:
+      summary: 在验证会话有效期内撤回待审注册申请
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verification_code]
+              additionalProperties: false
+              properties:
+                verification_code: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      responses:
+        '200':
+          description: 申请已撤回，地址占用已释放
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OperationResult'}
+        '404': {$ref: '#/components/responses/BusinessError'}
+        '409': {$ref: '#/components/responses/BusinessError'}
+        '503': {$ref: '#/components/responses/BusinessError'}
+  /v1/registration/requests/status:
+    post:
+      summary: "在验证会话有效期内查询已提交申请"
+      security: []
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["verification_code"], "properties": {"verification_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/credentials/recovery:
+    post:
+      summary: "统一受理邮箱找回"
+      security: []
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["email"], "properties": {"email": {"type": "string", "format": "email"}}}}}}
+      responses:
+        '202': {"description": "持久受理", "content": {"application/json": {"schema": {"type": "object", "properties": {"state": {"const": "accepted"}}}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/credentials/email-actions/redeem:
+    post:
+      summary: 受领人确认管理员代办的新邮箱
+      parameters:
+        - {name: Idempotency-Key, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action_code]
+              additionalProperties: false
+              properties:
+                action_code: {type: string, pattern: '^[A-Za-z0-9_-]{43}$'}
+      responses:
+        '200':
+          description: 新地址已绑定，旧中央与平台会话已失效
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OperationResult'}
+        '400': {$ref: '#/components/responses/BusinessError'}
+        '403': {$ref: '#/components/responses/BusinessError'}
+        '503': {$ref: '#/components/responses/BusinessError'}
+  /v1/credentials/actions/redeem:
+    post:
+      summary: "核销一次性行动并设置密码"
+      security: []
+      parameters:
+        - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["action_code", "new_password"], "properties": {"action_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}, "new_password": {"type": "string", "format": "password"}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/application/admissions/renew:
+    post:
+      summary: "以同登记的有效凭证和原准入引用续期"
+      security: [{"ApplicationCredential": []}]
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["admission_ref"], "properties": {"admission_ref": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Admission"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '429': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
 components:
+  schemas:
+    OperationResult: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "state": {"type": "string"}, "login_name": {"type": "string"}, "operation_id": {"type": "string", "format": "uuid"}, "action_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}, "client_secret": {"type": "string", "format": "password"}, "application_credential": {"type": "string", "format": "password"}, "secret_unavailable": {"type": "boolean"}}}
+    ManagementProfile: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "system_admin": {"type": "boolean"}, "email": {"type": "string"}, "phone": {"type": "string"}, "base_id": {"type": "string", "format": "uuid"}, "duties": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}, "memberships": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}}}
+    Relation: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}}
+    Organization: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "parent_id": {"type": "string", "format": "uuid"}, "kind": {"type": "string"}, "name": {"type": "string"}, "state": {"type": "string"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}
+    Member: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "membership_id": {"type": "string", "format": "uuid"}}}
+    ApprovalView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "target_org_id": {"type": "string", "format": "uuid"}, "kind": {"type": "string"}, "state": {"type": "string"}, "organization": {"type": "string"}, "applicant": {"type": "string"}, "reason": {"type": "string"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "side": {"type": "string"}, "step_org_id": {"type": "string", "format": "uuid"}, "can_withdraw": {"type": "boolean"}, "can_accept": {"type": "boolean"}}}
+    ApplicationView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "base_id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}, "state": {"type": "string"}, "app_key": {"type": "string"}, "client_id": {"type": "string"}, "audience": {"type": "string"}}}
+    SourceView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "registration_id": {"type": "string", "format": "uuid"}, "upstream_id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "organization": {"type": "string"}, "kind": {"type": "string"}, "active": {"type": "boolean"}}}
+    Admission: {"type": "object", "properties": {"issuer": {"type": "string"}, "sub": {"type": "string"}, "registration_id": {"type": "string", "format": "uuid"}, "stream_epoch": {"type": "string", "format": "uuid"}, "admitted_seq": {"type": "string", "pattern": "^[0-9]+$"}, "admission_ref": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}, "expires_at": {"type": "string", "format": "date-time"}}}
   securitySchemes:
+    PlatformCookie: { type: apiKey, in: cookie, name: __Host-open_auth_management }
+    CSRFHeader: { type: apiKey, in: header, name: X-CSRF-Token }
     ClientSecretBasic: { type: http, scheme: basic }
     UserAccessToken: { type: http, scheme: bearer, bearerFormat: JWT }
     ApplicationCredential: { type: http, scheme: bearer }
@@ -262,7 +843,7 @@ components:
             properties:
               error: { type: string }
     BusinessError:
-      description: 应用接口错误，APP_CREDENTIAL_INVALID 仅表示登记凭证错误
+      description: 版本化业务错误，APP_CREDENTIAL_INVALID 仅表示登记凭证错误
       content:
         application/json:
           schema:

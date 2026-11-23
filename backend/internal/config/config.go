@@ -129,7 +129,7 @@ func (c Settings) validate() error {
 	if action == nil || action.Scheme != issuer.Scheme || action.Host != issuer.Host || action.Path != "" {
 		return errors.New("smtp.public_action_origin must match the issuer origin, without a path")
 	}
-	if !validAddress(c.SMTP.Endpoint) || strings.TrimSpace(c.SMTP.Sender) == "" {
+	if !validAddress(c.SMTP.Endpoint) || strings.TrimSpace(c.SMTP.Sender) == "" || strings.ContainsAny(c.SMTP.Sender, "\r\n") {
 		return errors.New("smtp.endpoint and smtp.sender are required")
 	}
 	if !local && !c.SMTP.RequireTLS {

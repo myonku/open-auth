@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,8 +22,25 @@ type Authority struct{ DB *sql.DB }
 
 func (a Authority) FindLogin(ctx context.Context, name string) (uuid.UUID, error) {
 	var id uuid.UUID
+	if strings.Contains(name, "@") {
+		return a.FindLoginAddress(ctx, name)
+	}
 	err := a.DB.QueryRowContext(ctx, "SELECT id FROM account WHERE login_name=?", name).Scan(&id)
 	return id, err
+}
+
+func (Authority) CheckLogin(ctx context.Context, tx *sql.Tx, name string, id uuid.UUID) error {
+	var bound uuid.UUID
+	var err error
+	if strings.Contains(name, "@") {
+		err = tx.QueryRowContext(ctx, "SELECT account_id FROM email_claim WHERE kind='bound' AND normalized=?", name).Scan(&bound)
+	} else {
+		err = tx.QueryRowContext(ctx, "SELECT id FROM account WHERE login_name=?", name).Scan(&bound)
+	}
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && bound != id) {
+		return engine.ErrGrant
+	}
+	return err
 }
 
 func (Authority) LockAccount(ctx context.Context, tx *sql.Tx, id uuid.UUID) (uint64, bool, error) {
@@ -44,8 +62,7 @@ func (Authority) LockRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID)
 	return err
 }
 
-// Gate implements the M1 vertical slice. The fixture policy is a current base
-// membership check under the registration lock. M2 supplies the source graph.
+// Gate releases engine-issued material only after the current policy and binding commit.
 type Gate struct {
 	authority Authority
 	engine    *engine.Service
@@ -78,16 +95,19 @@ func (g *Gate) lockPolicy(ctx context.Context, tx *sql.Tx, b engine.BindingEvide
 	}
 	const query = `SELECT d.stream_epoch,d.committed_seq,GREATEST(d.instant_cutoff,COALESCE(s.instant_cutoff,0)),
 		r.state='active' AND r.credential_expires_at>UTC_TIMESTAMP(6) AND (r.close_at IS NULL OR r.close_at>UTC_TIMESTAMP(6))
-		AND o.state='active' AND EXISTS (SELECT 1 FROM membership m WHERE m.account_id=? AND m.org_id=r.base_id
-		AND m.ended_at IS NULL AND m.started_at<=UTC_TIMESTAMP(6))
+		AND o.state='active',r.base_id
 		FROM app_registration r JOIN delivery_progress d ON d.registration_id=r.id JOIN organization o ON o.id=r.base_id
 		LEFT JOIN app_subject s ON s.registration_id=r.id AND s.account_id=? WHERE r.id=?`
-	var eligible sql.NullBool
-	err = tx.QueryRowContext(ctx, query, b.AccountID[:], b.AccountID[:], b.RegistrationID[:]).Scan(&p.stream, &p.sequence, &p.cutoff, &eligible)
+	var enabled sql.NullBool
+	var base uuid.UUID
+	err = tx.QueryRowContext(ctx, query, b.AccountID[:], b.RegistrationID[:]).Scan(&p.stream, &p.sequence, &p.cutoff, &enabled, &base)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, engine.ErrGrant
 	}
-	p.eligible = eligible.Valid && eligible.Bool
+	if err != nil || !enabled.Bool || !enabled.Valid {
+		return p, err
+	}
+	p.eligible, err = eligible(ctx, tx, b.AccountID, b.RegistrationID, base)
 	return p, err
 }
 

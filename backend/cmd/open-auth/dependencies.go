@@ -22,7 +22,7 @@ import (
 	"open-auth/internal/engine"
 )
 
-const schemaBaseline = 2
+const schemaBaseline = 3
 
 type dependencies struct {
 	db           *sql.DB
@@ -31,6 +31,8 @@ type dependencies struct {
 	signing      engine.SigningReadiness
 	fingerprints config.Fingerprints
 	production   bool
+	platform     *authenticator.Platform
+	payload      config.PayloadCipher
 	oidc         *engine.Service
 	smtp         mailProbe
 }
@@ -53,7 +55,11 @@ func openDependencies(c config.Settings, m1 bool) (*dependencies, error) {
 	if err != nil {
 		return nil, fmt.Errorf("secrets.envelope_key_ref: %w", err)
 	}
+	payload, err := config.NewPayloadCipher(envelopeKey)
 	clear(envelopeKey)
+	if err != nil {
+		return nil, err
+	}
 	mail, err := newMailProbe(c)
 	if err != nil {
 		return nil, err
@@ -69,7 +75,7 @@ func openDependencies(c config.Settings, m1 bool) (*dependencies, error) {
 	}
 	return &dependencies{
 		db: db, mongo: avatars, avatarDB: avatars.Database(c.Mongo.Database),
-		signing: signing, fingerprints: fingerprints, production: production, smtp: mail,
+		signing: signing, fingerprints: fingerprints, production: production, smtp: mail, payload: payload,
 	}, nil
 }
 
@@ -132,7 +138,13 @@ func (d *dependencies) ready(ctx context.Context) error {
 		return err
 	}
 	if d.oidc != nil {
-		return d.oidc.CheckSigningReadiness(ctx)
+		if err := d.oidc.CheckSigningReadiness(ctx); err != nil {
+			return err
+		}
+		if d.platform != nil {
+			return d.platform.CheckReady(ctx)
+		}
+		return nil
 	}
 	if err := d.signing.Check(ctx, d.db, d.production); err != nil {
 		return err

@@ -78,7 +78,7 @@ func (s *Service) StartAuthorization(ctx context.Context, raw AuthorizationReque
 		return result, err
 	}
 	if raw.Prompt != "login" && cookie != "" {
-		result, err = s.finishAuthorization(ctx, secret, cookie, uuid.Nil, "")
+		result, err = s.finishAuthorization(ctx, secret, cookie, uuid.Nil, "", "")
 		if !errors.Is(err, ErrGrant) {
 			return result, err
 		}
@@ -98,7 +98,7 @@ func (s *Service) Login(ctx context.Context, interactionSecret, name, password, 
 		return result, err
 	}
 	name = strings.ToLower(strings.TrimSpace(name))
-	if !loginNamePattern.MatchString(name) {
+	if !loginNamePattern.MatchString(name) && (!strings.Contains(name, "@") || len(name) > 254) {
 		name = ""
 	}
 	if err := s.loginLimit(ctx, ip, name); err != nil {
@@ -136,7 +136,7 @@ func (s *Service) Login(ctx context.Context, interactionSecret, name, password, 
 		}
 		return result, ErrGrant
 	}
-	return s.finishAuthorization(ctx, interactionSecret, "", id, encoded)
+	return s.finishAuthorization(ctx, interactionSecret, "", id, name, encoded)
 }
 
 func (s *Service) loginLimit(ctx context.Context, ip, name string) error {
@@ -204,7 +204,7 @@ func (s *Service) findSession(ctx context.Context, tx *sql.Tx, cookie string) (s
 	return sessionState{}, ErrGrant
 }
 
-func (s *Service) finishAuthorization(ctx context.Context, secret, cookie string, account uuid.UUID, passwordHash string) (AuthorizationResult, error) {
+func (s *Service) finishAuthorization(ctx context.Context, secret, cookie string, account uuid.UUID, loginName, passwordHash string) (AuthorizationResult, error) {
 	var result AuthorizationResult
 	tx, err := dbx.Begin(ctx, s.db)
 	if err != nil {
@@ -242,6 +242,9 @@ func (s *Service) finishAuthorization(ctx context.Context, secret, cookie string
 		return result, ErrGrant
 	}
 	if cookie == "" {
+		if err := s.authority.CheckLogin(ctx, tx, loginName, account); err != nil {
+			return result, err
+		}
 		state, result.Session, err = s.startSession(ctx, tx, account, epoch, now, passwordHash)
 	} else {
 		state, err = readSession(tx.QueryRowContext(ctx, sessionQuery+"s.sid=?", s.issuer, state.id[:]))
@@ -327,7 +330,7 @@ func opaqueSecret() string {
 
 const passwordPrefix = "$argon2id$v=19$m=65536,t=3,p=1$"
 
-func fixturePasswordHash(password string) string {
+func passwordHash(password string) string {
 	var salt [16]byte
 	rand.Read(salt[:])
 	hash := argon2.IDKey([]byte(password), salt[:], 3, 65536, 1, 32)

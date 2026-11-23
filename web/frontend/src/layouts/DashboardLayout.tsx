@@ -3,6 +3,8 @@ import { useState, type ReactNode } from "react";
 import AccountTreeOutlined from "@mui/icons-material/AccountTreeOutlined";
 import DashboardOutlined from "@mui/icons-material/DashboardOutlined";
 import LinkOutlined from "@mui/icons-material/LinkOutlined";
+import PersonOutline from "@mui/icons-material/PersonOutlined";
+import AssignmentOutlined from "@mui/icons-material/AssignmentOutlined";
 import MenuIcon from "@mui/icons-material/Menu";
 import {
   AppBar, Box, Container, Drawer, IconButton, Link, List, ListItem,
@@ -11,22 +13,33 @@ import {
 import { useTheme } from "@mui/material/styles";
 import { brand } from "../brand";
 
-const navItems = [
+const publicItems = [
   { href: "#overview", label: "平台概览", icon: DashboardOutlined },
   { href: "#onboarding", label: "应用接入", icon: LinkOutlined },
-  { href: "#management", label: "管理范围", icon: AccountTreeOutlined },
+  { href: "/register", label: "申请注册", icon: PersonOutline },
+];
+const personalItems = [
+  { href: "/account", label: "个人中心", icon: PersonOutline },
+  { href: "/approvals", label: "审批工作台", icon: AssignmentOutlined },
+];
+const managementItems = [
+  { href: "/organizations", label: "组织与成员", icon: AccountTreeOutlined },
+  { href: "/applications", label: "应用与授权", icon: LinkOutlined },
 ];
 
 const sidebarWidth = 232;
 
-export function DashboardLayout({ children }: { children: ReactNode }) {
+export function DashboardLayout({ children, current, guest, manager, actions }: {
+  children: ReactNode; current: string; guest?: boolean; manager?: boolean; actions: ReactNode;
+}) {
+  const navItems = guest ? publicItems : [...personalItems, ...(manager ? managementItems : [])];
   const theme = useTheme();
   const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
     <Box sx={{ minHeight: "100dvh" }}>
-      <Link href="#overview" sx={{
+      <Link href="#main-content" sx={{
         position: "fixed", left: 8, top: 8, p: 1, bgcolor: "background.paper",
         zIndex: (theme) => theme.zIndex.tooltip, transform: "translateY(-200%)",
         "&:focus": { transform: "none" },
@@ -43,9 +56,10 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
               <MenuIcon />
             </IconButton>
           )}
-          <Typography component="span" variant="h6" color="primary">
+          <Typography component="a" href="/" variant="h6" color="primary" sx={{ textDecoration: "none", mr: "auto" }}>
             {brand.name}
           </Typography>
+          {actions}
         </Toolbar>
       </AppBar>
 
@@ -65,7 +79,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
             <List disablePadding>
               {navItems.map(({ href, label, icon: Icon }) => (
                 <ListItem key={href} disablePadding>
-                  <ListItemButton component="a" href={href} onClick={() => setMenuOpen(false)}
+                  <ListItemButton component="a" href={href} selected={current === href} aria-current={current === href ? "page" : undefined} onClick={() => setMenuOpen(false)}
                     sx={{ minHeight: 48, borderRadius: 1 }}>
                     <ListItemIcon sx={{ minWidth: 36 }}><Icon fontSize="small" /></ListItemIcon>
                     <ListItemText primary={label} />
@@ -76,7 +90,7 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
           </Box>
         </Drawer>
 
-        <Container component="main" maxWidth="lg"
+        <Container component="main" id="main-content" tabIndex={-1} maxWidth="lg"
           sx={{ minWidth: 0, py: { xs: 3, md: 5 }, px: { xs: 2, sm: 3, md: 5 } }}>
           {children}
         </Container>

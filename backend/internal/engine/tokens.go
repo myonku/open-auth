@@ -253,3 +253,5 @@ func (s *Service) JWKS(ctx context.Context) ([]jsontext.Value, error) {
 	}
 	return keys, rows.Err()
 }
+
+func (b BindingEvidence) AuthorizationNonce() string { return b.nonce }

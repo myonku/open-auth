@@ -25,6 +25,7 @@ var (
 // AccountAuthority reads platform-owned facts in the caller's transaction.
 type AccountAuthority interface {
 	FindLogin(context.Context, string) (uuid.UUID, error)
+	CheckLogin(context.Context, *sql.Tx, string, uuid.UUID) error
 	LockAccount(context.Context, *sql.Tx, uuid.UUID) (uint64, bool, error)
 	LockRegistration(context.Context, *sql.Tx, uuid.UUID) error
 }
