@@ -1,7 +1,6 @@
-import { useState } from "react";
-import { Alert, Box, Button, FormControl, FormLabel, Link, MenuItem, Stack, TextField, Typography } from "@mui/material";
-import { AuthPage, Form, Query, textValue, useQuery } from "../components";
-import { labels, type Organization, type Result } from "../api";
+import { useEffect, useState } from "react";
+import { Alert, Box, Button, FormControl, FormLabel, Link, Stack, TextField, Typography } from "@mui/material";
+import { AuthPage, Form, textValue } from "../components";
 
 export function meta(name: string) {
   return document.querySelector<HTMLMetaElement>('meta[name="' + name + '"]')?.content ?? "";
@@ -45,12 +44,23 @@ export function SignOut() {
   );
 }
 
-function useCode() {
-  const [code] = useState(() => {
-    const p = new URLSearchParams(location.hash.slice(1)).get("code") ?? "";
-    if (p) history.replaceState(null, "", location.pathname);
-    return p;
-  });
+function readCode() {
+  return new URLSearchParams(location.hash.slice(1)).get("code") ?? "";
+}
+
+export function useCode() {
+  const [code, setCode] = useState(readCode);
+  useEffect(() => {
+    function acceptLink() {
+      const next = readCode();
+      if (!next) return;
+      history.replaceState(history.state, "", location.pathname + location.search);
+      setCode(next);
+    }
+    acceptLink();
+    window.addEventListener("hashchange", acceptLink);
+    return () => window.removeEventListener("hashchange", acceptLink);
+  }, []);
   return code;
 }
 
@@ -156,52 +166,6 @@ export function EmailBinding({ email }: { email: string }) {
         </Form>}
       </>}
       <Link href="/account">返回个人中心</Link>
-    </AuthPage>
-  );
-}
-
-export function Register() {
-  const code = useCode();
-  const [sent, setSent] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
-  const [status, setStatus] = useState<Result>();
-  const organizations = useQuery<Organization[]>("/registration/organizations");
-  return (
-    <AuthPage title="申请注册">
-      {submitted ? <Alert severity="success">申请已受理。获批后请通过邮箱设置密码并激活账号。</Alert> : <>
-        {!code && <Form publicRoute endpoint="/registration/email-verifications" data={(f) => ({ email: textValue(f, "email") })}
-          action="发送验证邮件" onResult={() => setSent(true)}>
-          <TextField name="email" label="邮箱" required type="email" autoComplete="email" />
-        </Form>}
-        {sent && <Alert severity="info">请求已受理。如果地址可用于注册，请查收验证邮件。</Alert>}
-        {(sent || code) && <Query query={organizations}>{(list) => {
-          const departments = list.filter((o) => o.kind === "department");
-          const names = new Map(list.map((o) => [o.id, o.name]));
-          return departments.length ? (
-            <Form publicRoute endpoint="/registration/requests" data={(f) => ({
-              organization_id: textValue(f, "org"), display_name: textValue(f, "display"), verification_code: textValue(f, "code"),
-            })} action="提交申请" onResult={() => setSubmitted(true)}>
-              <TextField name="display" label="显示名" required autoComplete="name" />
-              <TextField name="org" label="基地及部门" select required defaultValue="">
-                {departments.map((o) => <MenuItem key={o.id} value={o.id}>{names.get(o.parent_id)} / {o.name}</MenuItem>)}
-              </TextField>
-              <TextField name="code" label="邮箱验证码" defaultValue={code} required autoComplete="off" />
-            </Form>
-          ) : <Alert severity="info">暂无开放注册的部门。请联系管理员。</Alert>;
-        }}</Query>}
-      </>}
-      {submitted && <>
-        <Form publicRoute endpoint="/registration/requests/status" data={(f) => ({ verification_code: textValue(f, "code") })}
-          action="查询申请状态" onResult={setStatus}>
-          <TextField name="code" label="邮箱验证码" defaultValue={code} autoComplete="off" required />
-        </Form>
-        {status && <Alert severity="info">申请状态 {labels[status.state] ?? status.state}</Alert>}
-        {status?.state === "pending" && <Form publicRoute endpoint="/registration/requests/withdraw"
-          data={(f) => ({ verification_code: textValue(f, "code") })} action="撤回申请" confirm="撤回后需重新申请。确定撤回？" onResult={setStatus}>
-          <TextField name="code" label="撤回时使用的邮箱验证码" defaultValue={code} autoComplete="off" required />
-        </Form>}
-      </>}
-      <Link href="/platform/login">返回登录</Link>
     </AuthPage>
   );
 }

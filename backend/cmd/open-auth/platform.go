@@ -14,20 +14,22 @@ import (
 	"time"
 
 	"open-auth/internal/authenticator"
-	"open-auth/internal/config"
+	"open-auth/internal/authenticator/credential"
+	"open-auth/internal/authenticator/session"
+	"open-auth/internal/config/secret"
 )
 
-func configurePlatform(ctx context.Context, p *authenticator.Platform) error {
+func configurePlatform(ctx context.Context, p *session.Service) error {
 	version, err := strconv.ParseUint(os.Getenv("OPEN_AUTH_ADMIN_CONFIG_VERSION"), 10, 64)
 	if err != nil {
 		return errors.New("OPEN_AUTH_ADMIN_CONFIG_VERSION must be a positive integer")
 	}
-	secret, err := config.ReadSecret("env:OPEN_AUTH_ADMIN_PASSWORD", "administrator-password")
+	data, err := secret.ReadSecret("env:OPEN_AUTH_ADMIN_PASSWORD", "administrator-password")
 	if err != nil {
 		return errors.New("OPEN_AUTH_ADMIN_PASSWORD is required")
 	}
-	defer clear(secret)
-	if err := p.Initialize(ctx, version, os.Getenv("OPEN_AUTH_ADMIN_LOGIN"), string(secret)); err != nil {
+	defer clear(data)
+	if err := p.Initialize(ctx, version, os.Getenv("OPEN_AUTH_ADMIN_LOGIN"), string(data)); err != nil {
 		return fmt.Errorf("administrator initialization or recovery refused: %w", safeInitializationError(err))
 	}
 	return p.CheckReady(ctx)
@@ -40,7 +42,7 @@ func safeInitializationError(err error) error {
 	return errors.New("check the deployment inputs, configured platform client and database")
 }
 
-func (p mailProbe) send(ctx context.Context, from string, m authenticator.DeliveryMail) error {
+func (p mailProbe) send(ctx context.Context, from string, m credential.DeliveryMail) error {
 	host, _, _ := net.SplitHostPort(p.endpoint)
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", p.endpoint)
 	if err != nil {
@@ -82,7 +84,7 @@ func (p mailProbe) send(ctx context.Context, from string, m authenticator.Delive
 	return d.Close()
 }
 
-func (d *dependencies) deliver(ctx context.Context, p *authenticator.Platform, from string) {
+func (d *dependencies) deliver(ctx context.Context, p *credential.Service, from string) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {

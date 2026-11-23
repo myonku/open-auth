@@ -17,8 +17,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
-	"open-auth/internal/authenticator"
+	"open-auth/internal/authenticator/platform"
 	"open-auth/internal/config"
+	"open-auth/internal/config/secret"
 	"open-auth/internal/engine"
 )
 
@@ -28,34 +29,24 @@ type dependencies struct {
 	db           *sql.DB
 	mongo        *mongo.Client
 	avatarDB     *mongo.Database
-	signing      engine.SigningReadiness
-	fingerprints config.Fingerprints
-	production   bool
-	platform     *authenticator.Platform
-	payload      config.PayloadCipher
+	fingerprints secret.Fingerprints
+	platform     *platform.Service
+	payload      secret.PayloadCipher
 	oidc         *engine.Service
 	smtp         mailProbe
 }
 
-func openDependencies(c config.Settings, m1 bool) (*dependencies, error) {
+func openDependencies(c config.Settings) (*dependencies, error) {
 	production := c.Environment == "production"
-	var signing engine.SigningReadiness
-	if !m1 {
-		var err error
-		signing, err = engine.CheckSigningConfiguration(c.OIDC.SigningKeyringRef)
-		if err != nil {
-			return nil, fmt.Errorf("oidc.signing_keyring_ref: %w", err)
-		}
-	}
-	fingerprints, err := config.ReadFingerprints(c.Secrets.FingerprintKeyringRef)
+	fingerprints, err := secret.ReadFingerprints(c.Secrets.FingerprintKeyringRef)
 	if err != nil {
 		return nil, fmt.Errorf("secrets.fingerprint_keyring_ref: %w", err)
 	}
-	envelopeKey, err := config.ReadBase64Key(c.Secrets.EnvelopeKeyRef, "mail-envelope-key")
+	envelopeKey, err := secret.ReadBase64Key(c.Secrets.EnvelopeKeyRef, "mail-envelope-key")
 	if err != nil {
 		return nil, fmt.Errorf("secrets.envelope_key_ref: %w", err)
 	}
-	payload, err := config.NewPayloadCipher(envelopeKey)
+	payload, err := secret.NewPayloadCipher(envelopeKey)
 	clear(envelopeKey)
 	if err != nil {
 		return nil, err
@@ -75,17 +66,17 @@ func openDependencies(c config.Settings, m1 bool) (*dependencies, error) {
 	}
 	return &dependencies{
 		db: db, mongo: avatars, avatarDB: avatars.Database(c.Mongo.Database),
-		signing: signing, fingerprints: fingerprints, production: production, smtp: mail, payload: payload,
+		fingerprints: fingerprints, smtp: mail, payload: payload,
 	}, nil
 }
 
 func openMySQL(c config.Settings, production bool) (*sql.DB, error) {
-	secret, err := config.ReadSecret(c.Database.DSNRef, "mysql-dsn")
+	data, err := secret.ReadSecret(c.Database.DSNRef, "mysql-dsn")
 	if err != nil {
 		return nil, fmt.Errorf("database.dsn_ref: %w", err)
 	}
-	defer clear(secret)
-	settings, err := mysql.ParseDSN(string(secret))
+	defer clear(data)
+	settings, err := mysql.ParseDSN(string(data))
 	if err != nil || settings.DBName == "" || settings.User == "" {
 		return nil, errors.New("database.dsn_ref: invalid MySQL DSN or missing user/database")
 	}
@@ -114,12 +105,12 @@ func openMySQL(c config.Settings, production bool) (*sql.DB, error) {
 }
 
 func openMongo(c config.Settings, production bool) (*mongo.Client, error) {
-	secret, err := config.ReadSecret(c.Mongo.URIRef, "mongo-uri")
+	data, err := secret.ReadSecret(c.Mongo.URIRef, "mongo-uri")
 	if err != nil {
 		return nil, fmt.Errorf("mongo.uri_ref: %w", err)
 	}
-	defer clear(secret)
-	settings := options.Client().ApplyURI(string(secret))
+	defer clear(data)
+	settings := options.Client().ApplyURI(string(data))
 	if err := settings.Validate(); err != nil {
 		return nil, errors.New("mongo.uri_ref: invalid MongoDB URI")
 	}
@@ -137,22 +128,10 @@ func (d *dependencies) ready(ctx context.Context) error {
 	if err := d.checkSchema(ctx); err != nil {
 		return err
 	}
-	if d.oidc != nil {
-		if err := d.oidc.CheckSigningReadiness(ctx); err != nil {
-			return err
-		}
-		if d.platform != nil {
-			return d.platform.CheckReady(ctx)
-		}
-		return nil
-	}
-	if err := d.signing.Check(ctx, d.db, d.production); err != nil {
+	if err := d.oidc.CheckSigningReadiness(ctx); err != nil {
 		return err
 	}
-	if d.production {
-		return authenticator.CheckInitialization(ctx, d.db)
-	}
-	return nil
+	return d.platform.Sessions.CheckReady(ctx)
 }
 
 func (d *dependencies) checkSchema(ctx context.Context) error {
@@ -240,7 +219,7 @@ func newMailProbe(c config.Settings) (mailProbe, error) {
 	if c.SMTP.AuthRef == "" {
 		return probe, nil
 	}
-	data, err := config.ReadSecret(c.SMTP.AuthRef, "smtp-auth")
+	data, err := secret.ReadSecret(c.SMTP.AuthRef, "smtp-auth")
 	if err != nil {
 		return mailProbe{}, fmt.Errorf("smtp.auth_ref: %w", err)
 	}

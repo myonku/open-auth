@@ -1,6 +1,6 @@
 # OpenAuth 前端
 
-OpenAuth 是面向内部业务系统的统一认证接入平台。前端使用 React、TypeScript 和 Material UI 9.5.0。运行 `npm ci` 后用 `npm run build` 构建静态产物。在同源 Go 服务上查看真实登录和业务数据，本地启动见 [M2 使用说明](../../deploy/m2-local.md)。
+OpenAuth 是面向内部业务系统的统一认证接入平台。前端使用 React、TypeScript 和 Material UI 9.5.0。运行 `npm ci` 后用 `npm run build` 构建静态产物。在同源 Go 服务上查看真实登录和业务数据，本地启动见 [本地开发与实操](../../deploy/development.md)。
 
 - [控制台骨架](src/layouts/DashboardLayout.tsx)采用官方 CRUD Dashboard 的顶栏、桌面侧栏与移动抽屉。
 - [官方 Custom Theme](src/theme/AppTheme.tsx)提供模板的配色、Inter 字体、圆角和组件样式。控制台沿用该主题的系统明暗模式。

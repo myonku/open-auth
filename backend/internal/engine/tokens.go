@@ -14,6 +14,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/google/uuid"
+	"open-auth/internal/engine/internal/signing"
 )
 
 type tokenClaims struct {
@@ -39,7 +40,7 @@ func makeTokenClaims(issuer string, c client, state sessionState, now time.Time)
 func (c tokenClaims) ExpiresAt() time.Time { return c.Expiry.Time() }
 
 func (s *Service) sign(claims tokenClaims) (string, error) {
-	return jwt.Signed(s.signer).Claims(claims).Serialize()
+	return s.signing.Sign(claims)
 }
 
 type queryer interface {
@@ -207,7 +208,7 @@ func (s *Service) verify(ctx context.Context, q queryer, raw string) (tokenClaim
 		return claims, "", ErrGrant
 	}
 	token, err := jwt.ParseSigned(raw, []jose.SignatureAlgorithm{jose.RS256})
-	if err != nil || len(token.Headers) != 1 || !keyIDPattern.MatchString(token.Headers[0].KeyID) {
+	if err != nil || len(token.Headers) != 1 || !signing.ValidKeyID(token.Headers[0].KeyID) {
 		return claims, "", ErrGrant
 	}
 	kid := token.Headers[0].KeyID

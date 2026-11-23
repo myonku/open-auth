@@ -5,38 +5,35 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	"open-auth/internal/authenticator"
+	"open-auth/internal/authenticator/access"
+	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/platform"
 	"open-auth/internal/config"
+	"open-auth/internal/config/secret"
 	"open-auth/internal/engine"
 	"open-auth/internal/gateway"
+	"open-auth/internal/gateway/webui"
 )
 
 const requestBudget = 3 * time.Second
 
 func main() {
-	if len(os.Args) < 2 || (os.Args[1] != "check-config" && os.Args[1] != "serve" && os.Args[1] != "seed-m1" && os.Args[1] != "initialize") {
-		fmt.Fprintln(os.Stderr, "usage: open-auth {check-config|serve|initialize|seed-m1} [-config <path>]")
+	if len(os.Args) < 2 || (os.Args[1] != "check-config" && os.Args[1] != "serve" && os.Args[1] != "initialize") {
+		fmt.Fprintln(os.Stderr, "usage: open-auth {check-config|serve|initialize} [-config <path>]")
 		os.Exit(2)
 	}
 	command := os.Args[1]
 	flags := flag.NewFlagSet(command, flag.ExitOnError)
 	path := flags.String("config", "config.toml", "path to the TOML configuration")
-	m1 := false
-	frontendDir := ""
+	var frontendDir string
 	if command == "serve" {
 		flags.StringVar(&frontendDir, "frontend", "web/frontend/dist", "frontend build directory")
-		flags.BoolVar(&m1, "m1", false, "enable the loopback-only M1 fixture routes")
-	}
-	callbackOrigin := "http://127.0.0.1:19090"
-	if command == "seed-m1" {
-		flags.StringVar(&callbackOrigin, "callback-origin", callbackOrigin, "browser callback origin for the M1 fixture applications")
 	}
 	flags.Parse(os.Args[2:])
 	if flags.NArg() != 0 {
@@ -52,82 +49,58 @@ func main() {
 		fmt.Println("configuration valid")
 		return
 	}
-	if err := run(settings, command, m1, callbackOrigin, frontendDir); err != nil {
+	if err := run(settings, command, frontendDir); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(settings config.Settings, command string, m1 bool, callbackOrigin, frontendDir string) error {
-	if m1 || command == "seed-m1" {
-		host, _, _ := net.SplitHostPort(settings.HTTP.Listen)
-		if settings.Environment == "production" || !net.ParseIP(host).IsLoopback() {
-			return errors.New("M1 fixtures require a development or test environment and a loopback listener")
-		}
-	}
-	deps, err := openDependencies(settings, true)
+func run(settings config.Settings, command, frontendDir string) error {
+	deps, err := openDependencies(settings)
 	if err != nil {
 		return err
 	}
 	defer deps.close()
-	authority := authenticator.Authority{DB: deps.db}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := deps.checkSchema(ctx); err != nil {
+		return err
+	}
+	authority := account.Authority{DB: deps.db}
 	e, err := engine.NewService(deps.db, authority, settings, deps.fingerprints)
 	if err != nil {
 		return fmt.Errorf("oidc.signing_keyring_ref: %w", err)
 	}
-	gate := authenticator.NewGate(authority, e, deps.fingerprints)
-	if command == "seed-m1" {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := deps.checkSchema(ctx); err != nil {
-			return err
-		}
-		err := gate.SeedFixture(ctx, settings, callbackOrigin, authenticator.FixtureSecrets{
-			Password: os.Getenv("OPEN_AUTH_M1_PASSWORD"), PlatformSecret: os.Getenv("OPEN_AUTH_M1_PLATFORM_SECRET"),
-			ASecret: os.Getenv("OPEN_AUTH_M1_A_SECRET"), BSecret: os.Getenv("OPEN_AUTH_M1_B_SECRET"),
-			ACredential: os.Getenv("OPEN_AUTH_M1_A_CREDENTIAL"), BCredential: os.Getenv("OPEN_AUTH_M1_B_CREDENTIAL"),
-		})
+	clientSecret, err := secret.ReadSecret("env:OPEN_AUTH_PLATFORM_SECRET", "platform-client-secret")
+	if err != nil {
+		return errors.New("OPEN_AUTH_PLATFORM_SECRET is required")
+	}
+	defer clear(clientSecret)
+	p := platform.New(deps.db, e, deps.fingerprints, deps.payload, settings, string(clientSecret))
+	var pages *webui.Pages
+	if command == "serve" {
+		pages, err = webui.Open(frontendDir)
 		if err != nil {
-			return errors.New("could not seed M1 fixture; check the fixture inputs and use a fresh M1 schema")
+			return errors.New("frontend build directory is unavailable")
 		}
-		fmt.Println("M1 fixture seeded")
+	}
+	if err := configurePlatform(ctx, p.Sessions); err != nil {
+		return err
+	}
+	if err := e.CheckSigningReadiness(ctx); err != nil {
+		return err
+	}
+	if command == "initialize" {
+		fmt.Println("Platform administrator configured")
 		return nil
 	}
-	deps.oidc = e
-	var frontend *gateway.Frontend
-	if !m1 {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := deps.checkSchema(ctx); err != nil {
-			return err
-		}
-		secret, err := config.ReadSecret("env:OPEN_AUTH_PLATFORM_SECRET", "platform-client-secret")
-		if err != nil {
-			return errors.New("OPEN_AUTH_PLATFORM_SECRET is required")
-		}
-		defer clear(secret)
-		deps.platform = authenticator.NewPlatform(deps.db, e, deps.fingerprints, deps.payload, settings, string(secret))
-		if command == "serve" {
-			frontend, err = gateway.OpenFrontend(frontendDir)
-			if err != nil {
-				return errors.New("frontend build directory is unavailable")
-			}
-		}
-		if err := configurePlatform(ctx, deps.platform); err != nil {
-			return err
-		}
-		if err := e.CheckSigningReadiness(ctx); err != nil {
-			return err
-		}
-		if command == "initialize" {
-			fmt.Println("Platform administrator configured")
-			return nil
-		}
-	}
-	return serve(settings, deps, e, gate, frontend)
+	cancel()
+	deps.platform, deps.oidc = p, e
+	return serve(settings, deps, access.NewGate(authority, e, deps.fingerprints), pages)
 }
 
-func serve(settings config.Settings, deps *dependencies, e *engine.Service, gate *authenticator.Gate, frontend *gateway.Frontend) error {
+func serve(settings config.Settings, deps *dependencies, gate *access.Gate, pages *webui.Pages) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	monitorCtx, cancelMonitor := context.WithCancel(ctx)
 	monitorDone := make(chan struct{})
@@ -141,22 +114,16 @@ func serve(settings config.Settings, deps *dependencies, e *engine.Service, gate
 		<-monitorDone
 	}()
 
-	mux := http.NewServeMux()
-	gateway.RegisterIntegrationDocs(mux)
-	gateway.RegisterOIDC(mux, settings.OIDC.Issuer, e, gate, requestBudget, frontend)
-	if deps.platform != nil {
-		gateway.RegisterPlatform(mux, settings, e, gate, deps.platform, requestBudget)
-		frontend.Register(mux)
-		mailDone := make(chan struct{})
-		go func() { defer close(mailDone); deps.deliver(ctx, deps.platform, settings.SMTP.Sender) }()
-		defer func() { stop(); <-mailDone }()
-	}
-	gateway.RegisterHealth(mux, requestBudget, func(requestCtx context.Context) bool {
+	mailDone := make(chan struct{})
+	go func() { defer close(mailDone); deps.deliver(ctx, deps.platform.Credentials, settings.SMTP.Sender) }()
+	defer func() { stop(); <-mailDone }()
+
+	handler := gateway.Handler(settings, deps.oidc, gate, deps.platform, pages, requestBudget, func(requestCtx context.Context) bool {
 		return ctx.Err() == nil && deps.ready(requestCtx) == nil && ctx.Err() == nil
 	})
 	server := &http.Server{
 		Addr:              settings.HTTP.Listen,
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: requestBudget,
 		ReadTimeout:       requestBudget,
 		WriteTimeout:      2 * requestBudget,

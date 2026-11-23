@@ -32,4 +32,4 @@ CREATE TABLE schema_baseline (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 INSERT INTO recovery_state VALUES (1,0,UTC_TIMESTAMP(6));
-INSERT INTO schema_baseline VALUES (1,2,UTC_TIMESTAMP(6));
+INSERT INTO schema_baseline VALUES (1,3,UTC_TIMESTAMP(6));

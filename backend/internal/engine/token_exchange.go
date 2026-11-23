@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/url"
+	"open-auth/internal/engine/internal/fositeadapter"
 	"strings"
 	"time"
 
@@ -158,7 +159,7 @@ func (s *Service) exchange(ctx context.Context, raw ExchangeRequest, prepared *P
 	if err := s.currentSession(ctx, tx, state, epoch, now); err != nil {
 		return result, next, err
 	}
-	store := &exchangeStore{input: input, inputSignature: signature, kind: raw.Kind}
+	store := fositeadapter.New(input, signature, raw.Kind == RefreshToken)
 	access := accessStrategy{service: s}
 	request := protocolRequest(raw, c)
 	var handler fosite.TokenEndpointHandler
@@ -193,11 +194,11 @@ func (s *Service) exchange(ctx context.Context, raw ExchangeRequest, prepared *P
 	if !m.deadline.After(now) || !state.expiresAt.After(now.Add(time.Second)) {
 		return result, next, ErrGrant
 	}
-	if err := s.public.Check(ctx, tx, true); err != nil {
+	if err := s.signing.Check(ctx, tx); err != nil {
 		return result, next, err
 	}
 	access.claims = makeTokenClaims(s.issuer, c, state, now)
-	if s.public.expiresAt.Before(access.claims.ExpiresAt()) {
+	if s.signing.Expiration().Before(access.claims.ExpiresAt()) {
 		return result, next, errors.New("signing key expires before the new access token")
 	}
 	response := fosite.NewAccessResponse()
@@ -232,16 +233,17 @@ func (s *Service) replay(ctx context.Context, tx *sql.Tx, m material, state sess
 }
 
 func (s *Service) saveIssuance(ctx context.Context, tx *sql.Tx, now time.Time, c client, state sessionState, m material,
-	store *exchangeStore, response *fosite.AccessResponse, claims tokenClaims) (ExchangeResult, error) {
+	store *fositeadapter.Store, response *fosite.AccessResponse, claims tokenClaims) (ExchangeResult, error) {
 	var result ExchangeResult
 	refresh, _ := response.GetExtra("refresh_token").(string)
-	if !store.consume || refresh == "" || store.refreshSignature == "" || store.accessSignature == "" {
+	accessSignature, refreshSignature, consumed := store.Signatures()
+	if !consumed || refresh == "" || refreshSignature == "" || accessSignature == "" {
 		return result, errors.New("incomplete Fosite issuance")
 	}
 	var code, previous uuid.UUID
 	family := m.family
 	var err error
-	if store.kind == AuthorizationCode {
+	if !store.IsRefresh() {
 		code, family = m.id, uuid.New()
 		if err := consume(ctx, tx, `UPDATE authorization_code SET consumed_at=? WHERE id=? AND consumed_at IS NULL`, now, code); err != nil {
 			return result, err
@@ -256,7 +258,7 @@ func (s *Service) saveIssuance(ctx context.Context, tx *sql.Tx, now time.Time, c
 		return result, err
 	}
 	refreshID := uuid.New()
-	refreshFP := s.keys.Make("refresh-index", store.refreshSignature)
+	refreshFP := s.keys.Make("refresh-index", refreshSignature)
 	_, err = tx.ExecContext(ctx, `INSERT INTO refresh_token (id,family_id,predecessor_id,fingerprint_version,digest,created_at)
 		VALUES (?,?,?,?,?,?)`, refreshID[:], family[:], dbx.NullableID(previous), refreshFP.Version, refreshFP.Digest[:], now)
 	if err != nil {
@@ -286,7 +288,7 @@ func (s *Service) saveIssuance(ctx context.Context, tx *sql.Tx, now time.Time, c
 	_, err = tx.ExecContext(ctx, `INSERT INTO token_issuance
 		(id,client_id,client_config_version,sid,kid,code_id,previous_refresh_id,refresh_id,access_jti,fingerprint_version,
 		 access_digest,id_token_digest,issued_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		id[:], c.id, c.version, state.id[:], s.public.kid, dbx.NullableID(code), dbx.NullableID(previous), refreshID[:],
+		id[:], c.id, c.version, state.id[:], s.signing.ID(), dbx.NullableID(code), dbx.NullableID(previous), refreshID[:],
 		jti[:], accessFP.Version, accessFP.Digest[:], idDigest, now, claims.ExpiresAt())
 	if err != nil {
 		return result, err
@@ -333,4 +335,15 @@ func (*accessStrategy) AccessTokenSignature(_ context.Context, value string) str
 
 func (*accessStrategy) ValidateAccessToken(context.Context, fosite.Requester, string) error {
 	return fosite.ErrServerError // Access tokens are verified by the platform's binding path.
+}
+
+func protocolRequest(raw ExchangeRequest, c client) *fosite.AccessRequest {
+	request := fosite.NewAccessRequest(&fosite.DefaultSession{})
+	request.Client = c.protocolClient()
+	request.GrantTypes = fosite.Arguments{string(raw.Kind)}
+	request.Form = url.Values{
+		"code": {raw.Code}, "redirect_uri": {raw.RedirectURI}, "code_verifier": {raw.CodeVerifier},
+		"refresh_token": {raw.RefreshToken},
+	}
+	return request
 }

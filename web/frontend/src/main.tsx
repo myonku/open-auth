@@ -12,8 +12,9 @@ import { AuthPage, Failure, SignedOut, useQuery } from "./components";
 import AppTheme from "./theme/AppTheme";
 import { DashboardLayout } from "./layouts/DashboardLayout";
 import { PlatformOverview } from "./views/PlatformOverview";
-import { ChangePassword, CredentialAction, EmailBinding, EmailConfirmation, meta, Recovery, Register, SignIn, SignOut } from "./views/Credentials";
+import { ChangePassword, CredentialAction, EmailBinding, EmailConfirmation, meta, Recovery, SignIn, SignOut } from "./views/Credentials";
 
+const Register = lazy(() => import("./views/Registration").then((m) => ({ default: m.Register })));
 const AccountPage = lazy(() => import("./views/Management").then((m) => ({ default: m.AccountPage })));
 const ApplicationsPage = lazy(() => import("./views/Management").then((m) => ({ default: m.ApplicationsPage })));
 const ApprovalsPage = lazy(() => import("./views/Management").then((m) => ({ default: m.ApprovalsPage })));

@@ -2,7 +2,7 @@ openapi: 3.1.0
 info:
   title: OpenAuth
   version: 0.3.0
-  description: M2 平台接口、OpenID Connect 和应用准入。登录回调路径以部署配置为准。
+  description: 平台接口、OpenID Connect 和应用准入。登录回调路径以部署配置为准。
 paths:
   /.well-known/openid-configuration:
     get:
@@ -733,7 +733,8 @@ paths:
         '503': {$ref: '#/components/responses/BusinessError'}
   /v1/registration/requests/status:
     post:
-      summary: "在验证会话有效期内查询已提交申请"
+      summary: "查询已提交申请或重新验证后恢复待审申请会话"
+      description: "已有会话在有效期内可重复查询。待审期间可重新申请邮件验证，持新验证码查询会更新原申请的验证会话，旧验证码随即失效。验证码未对应已提交申请时返回 404，可继续用于提交新申请。"
       security: []
       requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["verification_code"], "properties": {"verification_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"}}}}}}
       responses:

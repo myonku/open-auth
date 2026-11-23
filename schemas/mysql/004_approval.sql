@@ -19,6 +19,7 @@ CREATE TABLE approval_request (
   version BIGINT UNSIGNED NOT NULL DEFAULT 1,
   created_at DATETIME(6) NOT NULL,
   expires_at DATETIME(6) NOT NULL,
+  candidate_accepted_at DATETIME(6),
   KEY subject_requests (subject_id,state,created_at),
   KEY target_requests (target_org_id,state,created_at),
   KEY old_relation_requests (old_membership_id,state),
@@ -34,7 +35,8 @@ CREATE TABLE approval_request (
   CHECK (bootstrap_membership IS NULL OR bootstrap_membership IN (0,1)),
   CHECK ((state='pending' AND resolved_at IS NULL AND resolution_code IS NULL)
       OR (state<>'pending' AND resolved_at IS NOT NULL AND resolution_code IS NOT NULL)),
-  CHECK (resolved_at IS NULL OR resolved_at>=created_at)
+  CHECK (resolved_at IS NULL OR resolved_at>=created_at),
+  CHECK (candidate_accepted_at IS NULL OR (kind='bootstrap' AND candidate_accepted_at>=created_at AND candidate_accepted_at<expires_at))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin;
 
 CREATE TABLE approval_step (

@@ -2,17 +2,20 @@
 
 OpenAuth 是面向内部业务系统的统一认证接入平台，为员工和内部 Web 应用提供统一账号、单点登录、应用准入与组织管理。业务系统通过 OpenID Connect 接入，并管理自身的角色和操作权限。员工可使用独立登录名，邮箱选填。
 
-M2 提供真实账号与组织审批、应用授权来源、可选邮箱、凭据恢复和首版管理终端。平台通过同源会话使用 OIDC，业务应用继续使用独立登记、凭证和准入。
+当前实现提供账号与组织审批、应用授权来源、可选邮箱、凭据恢复和管理终端。平台通过同源会话使用 OIDC，业务应用继续使用独立登记、凭证和准入。
 
 ## 本地开发
 
-用 Docker Compose 启动 MySQL、MongoDB 和 Mailpit，构建前端并启动 Go 单体。新开 M2 开发库、管理员初始化与升级步骤见 [M2 本地运行与验收](deploy/m2-local.md)。
+在仓库根目录用 PowerShell 7 执行。
 
-默认入口为 [OpenAuth 管理终端](http://localhost:8080/)，运维可查看 [存活探针](http://localhost:8080/health/live) 和 [就绪探针](http://localhost:8080/health/ready)。业务应用文档由同一进程提供。 [接入文档目录](http://localhost:8080/v1/public/integration)
+```powershell
+./scripts/dev/setup.ps1
+./scripts/dev/start.ps1
+```
 
-Compose 默认端口为 MySQL 13306、MongoDB 27018、SMTP 11025 和 Mailpit Web 18025，全部绑定本地回环。 [端口覆盖](.env.example) · [前端开发说明](web/frontend/README.md) · [部署设计](.docs/S-08-工程布局与部署单元.md)
+setup 创建 Git 忽略的 `.env.development` 并初始化持久开发库。start 用同一文件构建并启动当前应用。编辑该文件即可修改本地端口、管理员和依赖连接。 [日常启动说明](deploy/development.md) · [配置示例](.env.example)
 
-M1 的运行参数、夹具和可重复验收命令见 [M1 本地验收](deploy/m1-local.md)。
+一次性实操和自动化回归使用各自的隔离数据库。 [隔离测试说明](deploy/testing.md)
 
 从[文档导航与阅读顺序](.docs/README.md)开始。单体和邮箱变更的决策及工程差距见[S-13](.docs/S-13-设计决策与现状衔接.md)。
 
@@ -28,7 +31,6 @@ M1 的运行参数、夹具和可重复验收命令见 [M1 本地验收](deploy/
 - [S-12 认证安全与威胁边界](.docs/S-12-认证安全与威胁边界.md)
 - [S-14 需求追踪与验收矩阵](.docs/S-14-需求追踪与验收矩阵.md)
 - [P-01 开发实施与验证计划](.docs/P-01-架构与选型验证计划.md)
-- [P-02 轻量认证引擎选型结论](.docs/P-02-轻量认证引擎自研可行性评估.md)
 - [MySQL 基线及表清单](schemas/README.md)
 - [M0 依赖与发布清单](deploy/m0-release.md)
 - [文档归档约定](.docs/archive/README.md)

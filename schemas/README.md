@@ -17,7 +17,6 @@ MySQL 基线版本 3，2026-11-23。DDL 使用 MySQL 8.4 / InnoDB，按 [baselin
 | [011](mysql/011_delivery.sql) | A 流、水位、事件及对账 | `delivery_progress`, `outbox_event`, `app_event`, `reconcile_batch` |
 | [012](mysql/012_mail_profile_audit.sql) | A 邮件、头像引用及审计 | `mail_delivery`, `avatar`, `audit_entry` |
 | [013](mysql/013_receipts_recovery.sql) | A/E 操作回执、恢复及部署版本 | `operation_receipt`, `recovery_state`, `schema_baseline` |
-| [014](mysql/014_platform_workflows.sql) | A 平台工作流 | `approval_request` 候选人确认时间，更新 `schema_baseline` 至 3 |
 | [MongoDB 001](mongo/001_avatar.js) | A 头像对象 | `avatar_blob` |
 
 领域含义与表内版本见 [S-11](../.docs/S-11-领域数据与一致性设计.md)、[A-02](../backend/internal/authenticator/.docs/A-02-存储与事务设计.md)和 [E-01](../backend/internal/engine/.docs/E-01-认证引擎接入设计.md)。
@@ -28,6 +27,6 @@ MySQL 基线版本 3，2026-11-23。DDL 使用 MySQL 8.4 / InnoDB，按 [baselin
 
 服务端在共享事务中实现 [S-11](../.docs/S-11-领域数据与一致性设计.md) 的锁顺序、账号与会话代次核验、当前履职范围、授权来源树、条件核销及按序推进。活跃槽由核销或显式取消释放，回收过期槽时也按目标锁更新。续期时对原引用做当前范围和版本校验，唯一 previous_id 防止分叉。旧引用按幂等窗口及应用会话期限清理。认证链和发行记录按外键依赖及会话期限清理。恢复对照外部台账废弃旧凭据并切换流代次。
 
-MongoDB 保存头像二进制。MySQL 的 avatar 表记录当前 blob_id 和版本，清除时保留空引用及版本。应用 Logo 受独立的 branding_version 和登记约束，归 MySQL。已导入版本 1 且需保留数据的库按实际数据制定迁移，空库初始化脚本会拒绝已有表的实例。头像集合结构和提交顺序见 [MongoDB 头像存储](mongo/README.md)。
+MongoDB 保存头像二进制。MySQL 的 avatar 表记录当前 blob_id 和版本，清除时保留空引用及版本。应用 Logo 受独立的 branding_version 和登记约束，归 MySQL。已有版本 2 的业务库应先备份并停止后端，随后由迁移账号执行 [候选人确认升级 SQL](mysql/migrations/003_candidate_confirmation.sql)，再核对 `schema_baseline.baseline_version=3`。版本 1 或缺少基线标记的库按实际结构审阅迁移。头像集合结构和提交顺序见 [MongoDB 头像存储](mongo/README.md)。
 
 开发环境按[仓库首页](../README.md)启动并导入。生产使用独立迁移身份，运行身份只持有用例所需的数据权限。M1–M5 验证真实事务、协议、故障、性能及恢复。

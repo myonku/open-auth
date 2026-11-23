@@ -7,12 +7,12 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"open-auth/internal/config/secret"
 )
 
 // Settings is the validated deployment configuration.
@@ -52,7 +52,6 @@ type Settings struct {
 }
 
 var (
-	envRef        = regexp.MustCompile("^[A-Z_][A-Z0-9_]*$")
 	mongoDatabase = regexp.MustCompile("^[a-z0-9_-]{1,63}$")
 )
 
@@ -146,7 +145,7 @@ func (c Settings) validate() error {
 		if ref.field == "smtp.auth_ref" && ref.value == "" {
 			continue // SMTP relays may authorize senders by transport configuration.
 		}
-		if !validReference(ref.value) {
+		if !secret.ValidReference(ref.value) {
 			return fmt.Errorf("%s must reference an env:NAME or an absolute file path", ref.field)
 		}
 	}
@@ -175,19 +174,4 @@ func publicURL(value string, allowLoopback bool) *url.URL {
 		return u
 	}
 	return nil
-}
-
-func validReference(value string) bool {
-	scheme, target, ok := strings.Cut(value, ":")
-	if !ok {
-		return false
-	}
-	switch scheme {
-	case "env":
-		return envRef.MatchString(target)
-	case "file":
-		return filepath.IsAbs(target)
-	default:
-		return false
-	}
 }

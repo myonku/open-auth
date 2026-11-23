@@ -3,19 +3,19 @@ package engine
 import (
 	"context"
 	"database/sql"
-	"encoding/json/v2"
 	"errors"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"open-auth/internal/dbx"
+	"open-auth/internal/engine/internal/password"
 )
 
 // PreparedPassword can only be produced by the engine's password policy.
 type PreparedPassword struct{ hash string }
 
-func (s *Service) PreparePassword(ctx context.Context, password string) (PreparedPassword, error) {
-	if !utf8.ValidString(password) || utf8.RuneCountInString(password) < 15 || utf8.RuneCountInString(password) > 128 {
+func (s *Service) PreparePassword(ctx context.Context, rawPassword string) (PreparedPassword, error) {
+	if !utf8.ValidString(rawPassword) || utf8.RuneCountInString(rawPassword) < 15 || utf8.RuneCountInString(rawPassword) > 128 {
 		return PreparedPassword{}, ErrInput
 	}
 	select {
@@ -26,11 +26,11 @@ func (s *Service) PreparePassword(ctx context.Context, password string) (Prepare
 	default:
 		return PreparedPassword{}, ErrRateLimit
 	}
-	return PreparedPassword{passwordHash(password)}, nil
+	return PreparedPassword{password.Hash(rawPassword)}, nil
 }
 
-func (s *Service) CheckCurrentPassword(ctx context.Context, account uuid.UUID, password, purpose string) (PreparedPassword, error) {
-	if len(password) > 512 {
+func (s *Service) CheckCurrentPassword(ctx context.Context, account uuid.UUID, rawPassword, purpose string) (PreparedPassword, error) {
+	if len(rawPassword) > 512 {
 		return PreparedPassword{}, ErrGrant
 	}
 	if err := s.loginLimit(ctx, "reauth:"+account.String(), purpose+":"+account.String()); err != nil {
@@ -49,7 +49,7 @@ func (s *Service) CheckCurrentPassword(ctx context.Context, account uuid.UUID, p
 	default:
 		return PreparedPassword{}, ErrRateLimit
 	}
-	if !checkPassword(password, proof.hash) {
+	if !password.Verify(rawPassword, proof.hash) {
 		return PreparedPassword{}, ErrGrant
 	}
 	return proof, nil
@@ -112,17 +112,5 @@ func (s *Service) CheckPlatform(ctx context.Context, tx *sql.Tx, id, audience, r
 }
 
 func (s *Service) InitializeSigning(ctx context.Context, tx *sql.Tx) error {
-	var count int
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM signing_key").Scan(&count); err != nil {
-		return err
-	}
-	if count != 0 {
-		return errors.New("initialization requires an empty signing key table")
-	}
-	jwk, err := json.Marshal(map[string]string{"kty": "RSA", "kid": s.public.kid, "alg": "RS256", "use": "sig", "n": s.public.modulus, "e": s.public.exponent})
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO signing_key (kid,public_jwk,state,published_at) VALUES (?,?,'active',UTC_TIMESTAMP(6))", s.public.kid, jwk)
-	return err
+	return s.signing.Initialize(ctx, tx)
 }

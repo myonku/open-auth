@@ -6,13 +6,14 @@ import (
 	"errors"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/google/uuid"
 	"github.com/ory/fosite"
 	"github.com/ory/fosite/handler/oauth2"
 	"github.com/ory/fosite/token/hmac"
 
 	"open-auth/internal/config"
+	"open-auth/internal/config/secret"
+	"open-auth/internal/engine/internal/signing"
 )
 
 var (
@@ -34,25 +35,19 @@ type Service struct {
 	db        *sql.DB
 	authority AccountAuthority
 	issuer    string
-	keys      config.Fingerprints
-	public    SigningReadiness
-	signer    jose.Signer
+	keys      secret.Fingerprints
+	signing   signing.Key
 	protocol  *fosite.Config
 	opaque    *oauth2.HMACSHAStrategy
 	hashSlots chan struct{}
 }
 
 func (s *Service) CheckSigningReadiness(ctx context.Context) error {
-	return s.public.Check(ctx, s.db, true)
+	return s.signing.Check(ctx, s.db)
 }
 
-func NewService(db *sql.DB, authority AccountAuthority, c config.Settings, keys config.Fingerprints) (*Service, error) {
-	public, private, err := readSigningKey(c.OIDC.SigningKeyringRef)
-	if err != nil {
-		return nil, err
-	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: private},
-		(&jose.SignerOptions{}).WithHeader("kid", public.kid))
+func NewService(db *sql.DB, authority AccountAuthority, c config.Settings, keys secret.Fingerprints) (*Service, error) {
+	key, err := signing.Load(c.OIDC.SigningKeyringRef)
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +64,8 @@ func NewService(db *sql.DB, authority AccountAuthority, c config.Settings, keys 
 		RefreshTokenLifespan: -1, RefreshTokenScopes: []string{"openid"}, EnforcePKCE: true,
 		ScopeStrategy: fosite.ExactScopeStrategy,
 	}
-	return &Service{db: db, authority: authority, issuer: c.OIDC.Issuer, keys: keys, public: public,
-		signer: signer, protocol: settings, opaque: oauth2.NewHMACSHAStrategy(&hmac.HMACStrategy{Config: settings}, settings),
+	return &Service{db: db, authority: authority, issuer: c.OIDC.Issuer, keys: keys, signing: key,
+		protocol: settings, opaque: oauth2.NewHMACSHAStrategy(&hmac.HMACStrategy{Config: settings}, settings),
 		hashSlots: make(chan struct{}, 4)}, nil
 }
 

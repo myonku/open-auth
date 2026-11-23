@@ -2,8 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"errors"
@@ -15,8 +13,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/ory/fosite"
-	"golang.org/x/crypto/argon2"
+	"open-auth/internal/config/secret"
 	"open-auth/internal/dbx"
+	"open-auth/internal/engine/internal/password"
 )
 
 type AuthorizationRequest struct {
@@ -65,7 +64,7 @@ func (s *Service) StartAuthorization(ctx context.Context, raw AuthorizationReque
 		return result, err
 	}
 	i.expires = time.Now().UTC().Truncate(time.Microsecond).Add(10 * time.Minute)
-	secret := opaqueSecret()
+	secret := secret.Opaque()
 	fp := s.keys.Make("oidc-interaction", secret)
 	_, err = tx.ExecContext(ctx, `INSERT INTO oidc_authorization_request (id,client_id,client_config_version,fingerprint_version,
 		interaction_digest,redirect_uri,oauth_state,nonce,pkce_s256,recovery_generation,created_at,expires_at)
@@ -89,9 +88,9 @@ func (s *Service) StartAuthorization(ctx context.Context, raw AuthorizationReque
 	return AuthorizationResult{Interaction: secret}, nil
 }
 
-func (s *Service) Login(ctx context.Context, interactionSecret, name, password, ip string) (AuthorizationResult, error) {
+func (s *Service) Login(ctx context.Context, interactionSecret, name, rawPassword, ip string) (AuthorizationResult, error) {
 	var result AuthorizationResult
-	if len(interactionSecret) != 43 || len(password) == 0 || len(password) > 512 {
+	if len(interactionSecret) != 43 || len(rawPassword) == 0 || len(rawPassword) > 512 {
 		return result, ErrGrant
 	}
 	if _, err := s.findInteraction(ctx, s.db, interactionSecret, time.Now()); err != nil {
@@ -120,7 +119,7 @@ func (s *Service) Login(ctx context.Context, interactionSecret, name, password, 
 	default:
 		return result, ErrRateLimit
 	}
-	matches := checkPassword(password, encoded)
+	matches := password.Verify(rawPassword, encoded)
 	<-s.hashSlots
 	if !matches {
 		tx, err := dbx.Begin(ctx, s.db)
@@ -294,7 +293,7 @@ func (s *Service) startSession(ctx context.Context, tx *sql.Tx, account uuid.UUI
 	if err != nil {
 		return state, "", err
 	}
-	secret := opaqueSecret()
+	secret := secret.Opaque()
 	fp := s.keys.Make("engine-sso", secret)
 	_, err = tx.ExecContext(ctx, `INSERT INTO sso_session (sid,account_id,fingerprint_version,cookie_digest,auth_epoch,
 		credential_epoch,recovery_generation,authenticated_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?)`, state.id[:], account[:],
@@ -320,32 +319,4 @@ func validCallback(raw string) bool {
 		return true
 	}
 	return u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
-}
-
-func opaqueSecret() string {
-	var value [32]byte
-	rand.Read(value[:])
-	return base64.RawURLEncoding.EncodeToString(value[:])
-}
-
-const passwordPrefix = "$argon2id$v=19$m=65536,t=3,p=1$"
-
-func passwordHash(password string) string {
-	var salt [16]byte
-	rand.Read(salt[:])
-	hash := argon2.IDKey([]byte(password), salt[:], 3, 65536, 1, 32)
-	return passwordPrefix + base64.RawStdEncoding.EncodeToString(salt[:]) + "$" + base64.RawStdEncoding.EncodeToString(hash)
-}
-
-func checkPassword(password, encoded string) bool {
-	value, valid := strings.CutPrefix(encoded, passwordPrefix)
-	salt64, hash64, separator := strings.Cut(value, "$")
-	salt, saltErr := base64.RawStdEncoding.Strict().DecodeString(salt64)
-	expected, hashErr := base64.RawStdEncoding.Strict().DecodeString(hash64)
-	valid = valid && separator && saltErr == nil && hashErr == nil && len(salt) == 16 && len(expected) == 32
-	if !valid {
-		salt, expected = make([]byte, 16), make([]byte, 32)
-	}
-	hash := argon2.IDKey([]byte(password), salt, 3, 65536, 1, 32)
-	return subtle.ConstantTimeCompare(hash, expected) == 1 && valid
 }

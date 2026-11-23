@@ -7,7 +7,7 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
-	"open-auth/internal/config"
+	"open-auth/internal/config/secret"
 	"open-auth/internal/dbx"
 )
 
@@ -58,6 +58,6 @@ func (s *Service) CheckLogoutForm(cookie, raw string) bool {
 	return false
 }
 
-func proofEqual(fp config.Fingerprint, raw string) bool {
+func proofEqual(fp secret.Fingerprint, raw string) bool {
 	return subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(fp.Digest[:])), []byte(raw)) == 1
 }
