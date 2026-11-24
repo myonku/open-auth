@@ -1,14 +1,21 @@
 # OpenAuth 前端
 
-OpenAuth 是面向内部业务系统的统一认证接入平台。前端使用 React、TypeScript 和 Material UI 9.5.0。运行 `npm ci` 后用 `npm run build` 构建静态产物。在同源 Go 服务上查看真实登录和业务数据，本地启动见 [本地开发与实操](../../deploy/development.md)。
+OpenAuth 前端使用 React、TypeScript 和 Material UI 9.5.0。在本目录运行 `npm ci` 和 `npm run build`，生成 `dist/`。Go 网关同源提供页面、静态资源、OIDC 与业务 API，登录和凭据流程通过网关验证。 [本地开发与实操](../../deploy/development.md)
 
-- [控制台骨架](src/layouts/DashboardLayout.tsx)采用官方 CRUD Dashboard 的顶栏、桌面侧栏与移动抽屉。
-- [官方 Custom Theme](src/theme/AppTheme.tsx)提供模板的配色、Inter 字体、圆角和组件样式。控制台沿用该主题的系统明暗模式。
-- [产品标识](src/brand.ts)提供 OpenAuth 名称与定位，顶栏当前使用文字标识。
-- [MUI 模板参考](.templates/README.md)提供 CRUD Dashboard、Shared Theme、Sign In 和 Sign Up 源码及 MIT 许可证。
+| 目录 | 职责 |
+| --- | --- |
+| [src](src) | `main.tsx` 加载自托管 Inter，`App.tsx` 安装 Custom 主题、Emotion CSP nonce 与模板通知和对话框 Provider |
+| [src/router](src/router) | BrowserRouter 路由、网关注入的登录与退出交互、控制台会话及职责检查 |
+| [src/layouts](src/layouts) | CRUD Dashboard 顶栏、可折叠侧栏和手机抽屉，Sign In / Sign Up 认证卡片 |
+| [src/theme](src/theme) | 官方 Shared Theme Custom 预设与 CRUD Dashboard 组件覆盖 |
+| [src/i18n](src/i18n) | 语言注册、浏览器偏好、命名空间和类型化语义键，初始支持简体中文 |
+| [src/api](src/api) | 同源请求、CSRF、幂等请求头与接口类型 |
+| [src/components](src/components) · [src/hooks](src/hooks) | 模板页面容器、Data Grid、外置标签表单、数据加载、通知与确认 |
+| [src/views](src/views) | 公开概览与接入文档、注册与凭据、个人中心、审批、组织与成员、应用与授权 |
 
-首版提供个人中心、组织与成员、审批工作台、应用与授权、注册和凭据操作。登录和注册页面沿用官方 Sign In 与 Sign Up 的卡片布局。管理页面采用模板的顶栏、侧栏、表单和列表结构。凭据表单由同源入口接收，页面请求使用 Cookie 和 CSRF，页面离开时不保留展示的秘密。
+官方模板源码和 MIT 许可证位于 [`.templates`](.templates/README.md)。原型沿用 Custom 预设及 CRUD Dashboard、Sign In 和 Sign Up 的组件与样式，页面以 MUI 组件组合现有 OpenAuth 流程。
 
-- [F-01 注册与管理终端设计](.docs/F-01-注册与管理终端设计.md)
-- [终端接口消费域](.docs/api/README.md)
-- [公共需求](../../.docs/S-01-初版需求计划.md) · [系统架构](../../.docs/S-03-初版架构设计.md)
+- [F-01 页面、模板复用与部署配置](.docs/F-01-注册与管理终端设计.md)
+- [F-01 §8 国际化规范、文案分区和语义键](.docs/F-01-注册与管理终端设计.md#8-前端国际化)
+- [FA-01 路由与接口映射](.docs/api/FA-01-终端接口消费域.md)
+- [系统架构](../../.docs/S-03-初版架构设计.md) · [配置、部署与运维](../../.docs/S-08-工程布局与部署单元.md)

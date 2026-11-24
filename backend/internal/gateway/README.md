@@ -1,6 +1,6 @@
 # gateway · 内部网关
 
-单体的 HTTP 入口模块，接收 Nginx 固定转发，负责 BFF、签发门禁编排和路由白名单。
+Go 后端的 HTTP 入口模块，接收 Nginx 固定转发，负责 BFF、签发门禁编排和路由白名单。
 
 网关根包组合唯一的 HTTP 路由。私有子包按 OIDC、平台 API、应用 API、公开资料与探针、通用 HTTP 处理划分。`webui` 提供同源静态页面。`acceptance` 通过当前网关验证协议和业务链路。
 

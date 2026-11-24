@@ -29,7 +29,11 @@ func Open(dir string) (*Pages, error) {
 func (f *Pages) Register(mux *http.ServeMux) {
 	mux.Handle("GET /assets/", http.FileServerFS(f.dir))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	for _, path := range []string{"/{$}", "/account", "/organizations", "/approvals", "/applications", "/register", "/credentials/action", "/credentials/recovery", "/credentials/password", "/credentials/email", "/credentials/email-confirm"} {
+	for _, path := range []string{
+		"/{$}", "/onboarding", "/onboarding/guide", "/onboarding/protocol",
+		"/account", "/organizations", "/approvals", "/applications", "/register",
+		"/credentials/action", "/credentials/recovery", "/credentials/password", "/credentials/email", "/credentials/email-confirm",
+	} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { f.render(w, nil, http.StatusOK) })
 	}
 }

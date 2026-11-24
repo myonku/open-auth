@@ -10,6 +10,8 @@ import { colorSchemes, typography, shadows, shape } from './themePrimitives';
 
 interface AppThemeProps {
   children: React.ReactNode;
+  documentNode?: Document;
+  locale: Pick<ThemeOptions, 'components'>;
   /**
    * This is for the docs site. You can ignore it or remove it.
    */
@@ -18,7 +20,7 @@ interface AppThemeProps {
 }
 
 export default function AppTheme(props: AppThemeProps) {
-  const { children, disableCustomTheme, themeComponents } = props;
+  const { children, disableCustomTheme, locale, themeComponents } = props;
   const theme = React.useMemo(() => {
     return disableCustomTheme
       ? {}
@@ -40,13 +42,13 @@ export default function AppTheme(props: AppThemeProps) {
             ...surfacesCustomizations,
             ...themeComponents,
           },
-        });
-  }, [disableCustomTheme, themeComponents]);
+        }, locale);
+  }, [disableCustomTheme, locale, themeComponents]);
   if (disableCustomTheme) {
     return <React.Fragment>{children}</React.Fragment>;
   }
   return (
-    <ThemeProvider theme={theme}>
+    <ThemeProvider theme={theme} disableTransitionOnChange documentNode={props.documentNode}>
       {children}
     </ThemeProvider>
   );

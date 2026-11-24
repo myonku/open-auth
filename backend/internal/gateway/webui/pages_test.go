@@ -40,4 +40,14 @@ func TestFrontendReadsCurrentBuild(t *testing.T) {
 		}
 		last = match[1]
 	}
+	for path, want := range map[string]int{
+		"/onboarding": http.StatusOK, "/onboarding/guide": http.StatusOK, "/onboarding/protocol": http.StatusOK,
+		"/onboarding/missing": http.StatusNotFound,
+	} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != want {
+			t.Errorf("GET %s status = %d, want %d", path, w.Code, want)
+		}
+	}
 }
