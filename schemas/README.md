@@ -1,6 +1,6 @@
 # OpenAuth 数据库基线
 
-MySQL 基线版本 3，2026-11-23。DDL 使用 MySQL 8.4 / InnoDB，按 [baseline.txt](mysql/baseline.txt) 在空库运行。最后一步写入 schema_baseline 标记。MySQL DDL 可隐式提交，初始化失败后先检查已写入的结构。已使用的数据库通过单独审阅的增量迁移更新。后续设计快照按[数据库归档约定](archive/README.md)维护。
+MySQL 基线版本 5。DDL 使用 MySQL 8.4 / InnoDB，按 [baseline.txt](mysql/baseline.txt) 在空库运行。最后一步写入 schema_baseline 标记。MySQL DDL 可隐式提交，初始化失败后先检查已写入的结构。已使用的数据库通过单独审阅的增量迁移更新。后续设计快照按[数据库归档约定](archive/README.md)维护。
 
 | 文件 | 设计归属 | 表 |
 | --- | --- | --- |
@@ -17,7 +17,10 @@ MySQL 基线版本 3，2026-11-23。DDL 使用 MySQL 8.4 / InnoDB，按 [baselin
 | [011](mysql/011_delivery.sql) | A 流、水位、事件及对账 | `delivery_progress`, `outbox_event`, `app_event`, `reconcile_batch` |
 | [012](mysql/012_mail_profile_audit.sql) | A 邮件、头像引用及审计 | `mail_delivery`, `avatar`, `audit_entry` |
 | [013](mysql/013_receipts_recovery.sql) | A/E 操作回执、恢复及部署版本 | `operation_receipt`, `recovery_state`, `schema_baseline` |
+| [014](mysql/014_application_delivery.sql) | A M3 登记版本、准入幂等、对账状态和审计检索 | 扩展 `app_registration`、`reconcile_batch`、`admission`，增加索引 |
+| [015](mysql/015_acceptance_recovery.sql) | A 头像归属、事件恢复和计划注销回执 | `avatar_storage_owner`、`outbox_event`、`delivery_progress`、`operation_receipt`、`admission` |
 | [MongoDB 001](mongo/001_avatar.js) | A 头像对象 | `avatar_blob` |
+| [MongoDB 002](mongo/002_avatar_storage_owner.js) | A 双库配对与清理范围 | `avatar_storage_owner`、`avatar_blob.dataset_id` |
 
 领域含义与表内版本见 [S-11](../.docs/S-11-领域数据与一致性设计.md)、[A-02](../backend/internal/authenticator/.docs/A-02-存储与事务设计.md)和 [E-01](../backend/internal/engine/.docs/E-01-认证引擎接入设计.md)。
 
@@ -27,6 +30,15 @@ MySQL 基线版本 3，2026-11-23。DDL 使用 MySQL 8.4 / InnoDB，按 [baselin
 
 服务端在共享事务中实现 [S-11](../.docs/S-11-领域数据与一致性设计.md) 的锁顺序、账号与会话代次核验、当前履职范围、授权来源树、条件核销及按序推进。活跃槽由核销或显式取消释放，回收过期槽时也按目标锁更新。续期时对原引用做当前范围和版本校验，唯一 previous_id 防止分叉。旧引用按幂等窗口及应用会话期限清理。认证链和发行记录按外键依赖及会话期限清理。恢复对照外部台账废弃旧凭据并切换流代次。
 
-MongoDB 保存头像二进制。MySQL 的 avatar 表记录当前 blob_id 和版本，清除时保留空引用及版本。应用 Logo 受独立的 branding_version 和登记约束，归 MySQL。已有版本 2 的业务库应先备份并停止后端，随后由迁移账号执行 [候选人确认升级 SQL](mysql/migrations/003_candidate_confirmation.sql)，再核对 `schema_baseline.baseline_version=3`。版本 1 或缺少基线标记的库按实际结构审阅迁移。头像集合结构和提交顺序见 [MongoDB 头像存储](mongo/README.md)。
+MongoDB 保存头像二进制。MySQL 的 avatar 表记录当前 blob_id 和版本，清除时保留空引用及版本。应用 Logo 受独立的 branding_version 和登记约束，归 MySQL。头像集合结构和提交顺序见 [MongoDB 头像存储](mongo/README.md)。
+
+## 从已有基线升级
+
+1. 备份并停止后端。检查 `schema_baseline.baseline_version` 及目标库身份。版本 2 先执行 [003 候选人确认迁移](mysql/migrations/003_candidate_confirmation.sql)，核对版本变为 3。
+2. 对版本 3 执行 [014 应用交付迁移](mysql/014_application_delivery.sql)。旧登记的管理版本从 `1` 开始，既有凭证、头像引用、审计、待发事件、准入引用及水位保留。
+3. 对版本 4 执行 [015 验收恢复迁移](mysql/015_acceptance_recovery.sql)，核对版本为 5。旧确认水位作为续传依据保留，仍可证明的快照确认和普通交付各自迁入，普通确认从升级后开始单独记录。迁移为已注销登记补齐有成功终态审计的计划注销回执。旧待发事件的主体可见性由同登记同代次、早于事件序号的准入证明判定。若已发现升级前物化的错误空水位，用受影响登记的对账结果同步权威撤销界限。
+4. 依 [MongoDB 初始化](mongo/README.md) 配对头像存储，再启动后端。生产者和消费者的 HTTP v1 兼容行为见 [接入协议](../backend/internal/gateway/internal/public/integration/protocol.md)。如 DDL 中断，按实际完成的表、索引、回执和水位前向补齐。旧版后端要求原基线，回滚须按受控恢复流程核对已确认快照和撤销，避免恢复旧会话。
+
+版本 1 或缺少基线标记的库需要按实际结构审阅迁移。业务应用将 [共享 Inbox 的 DDL](../backend/appinbox/schema.sql) 安装在自身数据库。
 
 开发环境按[仓库首页](../README.md)启动并导入。生产使用独立迁移身份，运行身份只持有用例所需的数据权限。M1–M5 验证真实事务、协议、故障、性能及恢复。

@@ -29,4 +29,5 @@ func Register(mux *http.ServeMux, settings config.Settings, protocol *oidc.Route
 	g.registerSession(register, settings)
 	g.registerManagement(register)
 	g.registerCredentials(register)
+	g.registerM3(register)
 }

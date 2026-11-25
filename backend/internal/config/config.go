@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -73,6 +74,7 @@ func Load(path string) (Settings, error) {
 		"OPEN_AUTH_HTTP_LISTEN":                &config.HTTP.Listen,
 		"OPEN_AUTH_OIDC_ISSUER":                &config.OIDC.Issuer,
 		"OPEN_AUTH_OIDC_PLATFORM_REDIRECT_URI": &config.OIDC.PlatformRedirect,
+		"OPEN_AUTH_MONGO_DATABASE":             &config.Mongo.Database,
 		"OPEN_AUTH_SMTP_ENDPOINT":              &config.SMTP.Endpoint,
 		"OPEN_AUTH_SMTP_PUBLIC_ACTION_ORIGIN":  &config.SMTP.ActionOrigin,
 	} {
@@ -97,12 +99,8 @@ func (c Settings) validate() error {
 		return errors.New("http.listen must be an explicit host and TCP port")
 	}
 	for _, proxy := range c.HTTP.TrustedProxies {
-		_, network, err := net.ParseCIDR(proxy)
-		if err != nil {
-			return errors.New("http.trusted_proxies must contain CIDR addresses")
-		}
-		if prefix, _ := network.Mask.Size(); prefix == 0 {
-			return errors.New("http.trusted_proxies must specify a restricted network")
+		if _, err := TrustedProxy(proxy); err != nil {
+			return err
 		}
 	}
 
@@ -150,6 +148,20 @@ func (c Settings) validate() error {
 		}
 	}
 	return nil
+}
+
+func TrustedProxy(value string) (netip.Prefix, error) {
+	prefix, err := netip.ParsePrefix(value)
+	if err != nil {
+		return prefix, errors.New("http.trusted_proxies must contain CIDR addresses")
+	}
+	if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+		prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+	}
+	if prefix.Bits() == 0 {
+		return netip.Prefix{}, errors.New("http.trusted_proxies must specify a restricted network")
+	}
+	return prefix.Masked(), nil
 }
 
 func validAddress(value string) bool {

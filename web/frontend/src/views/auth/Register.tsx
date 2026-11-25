@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import MenuItem from '@mui/material/MenuItem';
@@ -26,6 +26,7 @@ function Registration({ code }: { code: string }) {
   const [enterCode, setEnterCode] = useState(Boolean(code));
   const [sent, setSent] = useState(false);
   const [submitted, setSubmitted] = useState<Result>();
+  const [statusCode, setStatusCode] = useState(code);
 
   return (
     <AuthLayout title={t('navigation:pages.register')} signUp
@@ -44,7 +45,10 @@ function Registration({ code }: { code: string }) {
           ) : enterCode ? (
             <>
               {sent && <Alert severity="info">{t('registration.verificationSent')}</Alert>}
-              <ApplicationForm code={code} onSuccess={setSubmitted} />
+              <ApplicationForm code={code} onSuccess={(result, value) => {
+                setSubmitted(result);
+                if (result.state === 'pending') setStatusCode(value);
+              }} />
               <Button onClick={() => setEnterCode(false)}>{t('registration.requestNewCode')}</Button>
             </>
           ) : (
@@ -60,15 +64,16 @@ function Registration({ code }: { code: string }) {
         </Stack>
       </div>
       <div role="tabpanel" id="status" aria-labelledby="status-tab" hidden={tab !== 'status'}>
-        <RegistrationStatus code={code} />
+        <RegistrationStatus key={statusCode} code={statusCode} />
       </div>
     </AuthLayout>
   );
 }
 
-function ApplicationForm({ code, onSuccess }: { code: string; onSuccess: (result: Result) => void }) {
+function ApplicationForm({ code, onSuccess }: { code: string; onSuccess: (result: Result, value: string) => void }) {
   const { t } = useTranslation(['auth', 'common']);
   const directory = useResource<Organization[]>('/registration/organizations');
+  const submittedCode = useRef('');
   return (
     <Resource query={directory}>{(organizations) => {
       const bases = new Map(organizations.filter((org) => org.kind === 'base').map((org) => [org.id, org.name]));
@@ -76,10 +81,12 @@ function ApplicationForm({ code, onSuccess }: { code: string; onSuccess: (result
       if (!departments.length) return <Alert severity="info">{t('registration.departmentsUnavailable')}</Alert>;
 
       return (
-        <MutationForm endpoint="/registration/requests" action={t('common:actions.submitApplication')} onSuccess={onSuccess}
-          fields={(data) => ({
-            organization_id: text(data, 'department'), display_name: text(data, 'name'), verification_code: text(data, 'code'),
-          })}>
+        <MutationForm endpoint="/registration/requests" action={t('common:actions.submitApplication')}
+          onSuccess={(result) => onSuccess(result, submittedCode.current)}
+          fields={(data) => {
+            submittedCode.current = text(data, 'code');
+            return { organization_id: text(data, 'department'), display_name: text(data, 'name'), verification_code: submittedCode.current };
+          }}>
           <Field label={t('common:fields.displayName')} name="name" required autoComplete="name" slotProps={{ htmlInput: { maxLength: 160 } }} />
           <Field label={t('registration.fields.department')} name="department" select required defaultValue="" slotProps={{ select: { displayEmpty: true } }}>
             <MenuItem value="" disabled>{t('registration.fields.selectDepartment')}</MenuItem>
@@ -98,15 +105,17 @@ function ApplicationForm({ code, onSuccess }: { code: string; onSuccess: (result
 }
 
 function RegistrationStatus({ code }: { code: string }) {
-  const { t } = useTranslation('auth');
+  const { t } = useTranslation(['auth', 'common']);
   const label = useDomainLabel();
   const [verification, setVerification] = useState(code);
   const [status, setStatus] = useState<Result>();
+  const [resending, setResending] = useState(false);
+  const [sent, setSent] = useState(false);
 
   return (
     <Stack spacing={2}>
       <MutationForm endpoint="/registration/requests/status" action={t('registration.checkStatus')}
-        fields={() => ({ verification_code: verification })} onSuccess={setStatus}>
+        fields={() => { setStatus(undefined); return { verification_code: verification }; }} onSuccess={setStatus}>
         <Field label={t('registration.fields.code')} name="code" value={verification} onChange={(event) => {
           setVerification(event.target.value);
           setStatus(undefined);
@@ -119,6 +128,14 @@ function RegistrationStatus({ code }: { code: string }) {
           confirm={t('registration.withdrawConfirm')} fields={() => ({ verification_code: verification })}
           onSuccess={setStatus} onConflict={() => setStatus(undefined)} />
       )}
+      {sent && <Alert severity="info">{t('registration.verificationSent')}</Alert>}
+      {resending ? (
+        <MutationForm endpoint="/registration/email-verifications" action={t('credentials.sendVerification')}
+          fields={(data) => ({ email: text(data, 'email') })}
+          onSuccess={() => { setResending(false); setSent(true); setStatus(undefined); }}>
+          <Field label={t('common:fields.email')} name="email" type="email" autoComplete="email" required />
+        </MutationForm>
+      ) : <Button onClick={() => { setResending(true); setSent(false); }}>{t('registration.requestNewCode')}</Button>}
     </Stack>
   );
 }

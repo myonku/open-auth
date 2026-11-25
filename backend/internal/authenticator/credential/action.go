@@ -57,6 +57,8 @@ type CredentialRequest struct {
 }
 
 func (p *Service) IssueCredential(ctx context.Context, a session.Actor, id uuid.UUID, key string, in CredentialRequest) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ActingOrg, audit.ScopeOrg, audit.Subject = in.Org, in.Org, id
 	if a.ID == id || !operation.ValidReason(in.Reason) || !in.Verified ||
 		(in.Purpose != "activate" && in.Purpose != "reset" && in.Purpose != "change") ||
 		(in.Channel != "email" && in.Channel != "in_person") || (in.Purpose == "change" && in.Channel != "email") ||

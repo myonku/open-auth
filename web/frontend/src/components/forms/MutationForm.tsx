@@ -3,7 +3,7 @@ import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import { useTranslation } from 'react-i18next';
-import { ApiError, get, post } from '../../api/client';
+import { ApiError, get, write } from '../../api/client';
 import type { Result } from '../../api/management';
 import { Failure } from '../common/Feedback';
 import { useDialogs } from '../../hooks/useDialogs/useDialogs';
@@ -11,6 +11,7 @@ import { useDialogs } from '../../hooks/useDialogs/useDialogs';
 interface MutationFormProps {
   endpoint: string;
   fields: (form: FormData) => object;
+  method?: 'POST' | 'PATCH';
   children?: ReactNode;
   action: string;
   onSuccess: (result: Result) => void;
@@ -20,7 +21,7 @@ interface MutationFormProps {
 }
 
 export default function MutationForm({
-  endpoint, fields, children, action, onSuccess, onConflict, lookupReceipt, confirm,
+  endpoint, method = 'POST', fields, children, action, onSuccess, onConflict, lookupReceipt, confirm,
 }: MutationFormProps) {
   const { t } = useTranslation('common');
   const dialogs = useDialogs();
@@ -41,23 +42,26 @@ export default function MutationForm({
       if (!pending.current && confirm && !await dialogs.confirm(confirm, { title: action })) return;
 
       setError(undefined);
-      let result: Result;
+      let result: Result | undefined;
       if (lookupReceipt && pending.current) {
-        result = await get<Result>('/management/operations/by-key/' + encodeURIComponent(pending.current.key));
-      } else {
-
+        try {
+          result = await get<Result>('/management/operations/by-key/' + encodeURIComponent(pending.current.key));
+        } catch (failure) {
+          if (!(failure instanceof ApiError) || failure.status !== 404) throw failure;
+        }
+      }
+      if (!result) {
         pending.current ??= { key: crypto.randomUUID(), data: fields(new FormData(form)) };
-        result = await post<Result>(endpoint, pending.current.data, pending.current.key);
+        result = await write<Result>(method, endpoint, pending.current.data, pending.current.key);
       }
       pending.current = null;
       setUncertain(false);
       form.reset();
       onSuccess(result);
     } catch (failure) {
-      if ((lookupReceipt && uncertain && failure instanceof ApiError && failure.status === 404) ||
-          !(failure instanceof ApiError) || failure.status >= 500) {
+      if (!(failure instanceof ApiError) || failure.status >= 500) {
         setUncertain(Boolean(pending.current));
-        setError(lookupReceipt && uncertain && failure instanceof ApiError && failure.status === 404 ? undefined : failure);
+        setError(failure);
       } else {
         pending.current = null;
         setUncertain(false);

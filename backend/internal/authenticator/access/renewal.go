@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator/operation"
-	"open-auth/internal/config/secret"
 	"open-auth/internal/dbx"
 	"open-auth/internal/engine"
 )
@@ -53,6 +52,7 @@ func (g *Gate) Renew(ctx context.Context, credential, reference string) (Admissi
 	if old.registration != reg {
 		return out, engine.ErrGrant
 	}
+	dbx.RequestAudit(ctx).Subject = old.account
 	p, err := g.lockPolicy(ctx, tx, engine.BindingEvidence{AccountID: old.account, RegistrationID: reg})
 	if err != nil {
 		return out, err
@@ -78,20 +78,36 @@ func (g *Gate) Renew(ctx context.Context, credential, reference string) (Admissi
 	if current != old || generation != old.generation || old.stream != p.stream || old.sequence < p.cutoff || !p.accountActive || !p.eligible {
 		return out, engine.ErrGrant
 	}
-	var used bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM admission WHERE previous_id=?)", old.id[:]).Scan(&used); err != nil {
-		return out, err
-	}
-	if used {
-		return out, engine.ErrGrant
-	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	id := uuid.New()
-	out = Admission{Issuer: issuer, Subject: subject, RegistrationID: reg.String(), StreamEpoch: p.stream.String(), Sequence: p.sequence, Reference: secret.Opaque(), ExpiresAt: now.Add(12 * time.Hour)}
-	fp := g.keys.Make("admission-reference", out.Reference)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO admission (id,fingerprint_version,ref_digest,registration_id,account_id,previous_id,recovery_generation,
-		stream_epoch,admitted_seq,confirmed_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`, id[:], fp.Version, fp.Digest[:], reg[:], old.account[:], old.id[:],
-		generation, p.stream[:], p.sequence, now, out.ExpiresAt); err != nil {
+	out = Admission{Issuer: issuer, Subject: subject, RegistrationID: reg.String(), StreamEpoch: p.stream.String(), Sequence: p.sequence, ConfirmedAt: now, ExpiresAt: now.Add(12 * time.Hour)}
+	var id, epoch uuid.UUID
+	var fingerprintVersion uint16
+	var derived bool
+	err = tx.QueryRowContext(ctx, `SELECT id,fingerprint_version,stream_epoch,admitted_seq,confirmed_at,expires_at,derived_reference
+		FROM admission WHERE previous_id=?`, old.id[:]).Scan(&id, &fingerprintVersion, &epoch, &out.Sequence, &out.ConfirmedAt, &out.ExpiresAt, &derived)
+	if errors.Is(err, sql.ErrNoRows) {
+		id = uuid.New()
+		out.Reference = g.newDerivedRef(id)
+		fp := g.keys.Make("admission-reference", out.Reference)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO admission (id,fingerprint_version,ref_digest,registration_id,account_id,previous_id,recovery_generation,
+			stream_epoch,admitted_seq,confirmed_at,expires_at,derived_reference) VALUES (?,?,?,?,?,?,?,?,?,?,?,TRUE)`, id[:], fp.Version, fp.Digest[:], reg[:],
+			old.account[:], old.id[:], generation, p.stream[:], p.sequence, now, out.ExpiresAt); err != nil {
+			return Admission{}, err
+		}
+	} else {
+		if err != nil {
+			return Admission{}, err
+		}
+		if !derived || epoch != p.stream || out.Sequence < p.cutoff || !out.ExpiresAt.After(now) {
+			return Admission{}, engine.ErrGrant
+		}
+		var available bool
+		out.Reference, available = g.keys.Derive(fingerprintVersion, "admission-reference-material", id.String())
+		if !available {
+			return Admission{}, engine.ErrGrant
+		}
+	}
+	if err := admissionName(ctx, tx, reg, old.account, &out); err != nil {
 		return Admission{}, err
 	}
 	if err := dbx.Audit(ctx, tx, old.account, reg, "renew", "success", "OK"); err != nil {

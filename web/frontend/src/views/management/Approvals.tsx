@@ -11,14 +11,14 @@ import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
-import { GridActionsCellItem, type GridColDef } from '@mui/x-data-grid';
+import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { scoped, type Approval } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import ActionDialog from '../../components/common/ActionDialog';
 import { Failure } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
-import RecordsGrid from '../../components/common/RecordsGrid';
+import RecordsGrid, { recordActions } from '../../components/common/RecordsGrid';
 import MutationForm, { text } from '../../components/forms/MutationForm';
 import { ReasonField } from '../../components/forms/managementFields';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
@@ -50,21 +50,17 @@ export default function Approvals() {
     { field: 'state', headerName: t('fields.state'), minWidth: 100, renderCell: ({ row }) => <Chip size="small" label={label(row.state)} /> },
     { field: 'side', headerName: t('approvals.columns.side'), minWidth: 110, valueFormatter: label },
     { field: 'reason', headerName: t('approvals.columns.outcome'), minWidth: 125 },
-    {
-      field: 'actions', type: 'actions', headerName: t('fields.actions'),
-      getActions: ({ row }) => {
-        if (row.state !== 'pending') return [];
-        const action = (decision: Decision, icon: React.ReactElement) => (
-          <GridActionsCellItem key={decision} label={label(decision)} icon={icon}
-            onClick={() => setSelected({ row, decision })} showInMenu />
-        );
-        return [
-          ...(row.side ? [action('approve', <CheckRounded />), action('reject', <CloseRounded />)] : []),
-          ...(row.can_accept ? [action('accept', <CheckRounded />)] : []),
-          ...(row.can_withdraw ? [action('withdraw', <UndoRounded />)] : []),
-        ];
-      },
-    },
+    recordActions<Approval>(t('fields.actions'), (row) => {
+      if (row.state !== 'pending') return [];
+      const action = (decision: Decision, icon: React.ReactElement) => ({
+        id: decision, label: label(decision), icon, onClick: () => setSelected({ row, decision }),
+      });
+      return [
+        ...(row.side ? [action('approve', <CheckRounded />), action('reject', <CloseRounded />)] : []),
+        ...(row.can_accept ? [action('accept', <CheckRounded />)] : []),
+        ...(row.can_withdraw ? [action('withdraw', <UndoRounded />)] : []),
+      ];
+    }),
   ], [label, t]);
 
   function refresh() {

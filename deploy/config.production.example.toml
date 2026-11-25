@@ -4,6 +4,9 @@ environment = "production"
 
 [http]
 listen = "127.0.0.1:8080"
+# List only the reverse proxies that can connect to this listener.
+# At the public edge use: proxy_set_header X-Forwarded-For $remote_addr;
+# Private trusted hops may append their peer with $proxy_add_x_forwarded_for.
 trusted_proxies = ["127.0.0.1/32"]
 
 [oidc]

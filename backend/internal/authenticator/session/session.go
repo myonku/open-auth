@@ -38,6 +38,7 @@ func (p *Service) Authenticate(ctx context.Context, cookie, csrf string, write b
 		if err != nil {
 			return Actor{}, err
 		}
+		dbx.RequestAudit(ctx).Actor = a.ID
 		if write && (len(csrf) != 43 || !p.keys.Matches(version, digest, "management-csrf", csrf)) {
 			return Actor{}, authenticator.ErrForbidden
 		}

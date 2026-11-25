@@ -29,6 +29,7 @@ import (
 	"open-auth/internal/authenticator/access"
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/platform"
+	"open-auth/internal/authenticator/profile"
 	"open-auth/internal/config"
 	"open-auth/internal/config/secret"
 	"open-auth/internal/engine"
@@ -47,10 +48,11 @@ type testServer struct {
 	keys         secret.Fingerprints
 	cipher       secret.PayloadCipher
 	pages        *webui.Pages
-	routes       atomic.Pointer[http.ServeMux]
+	routes       atomic.Pointer[http.Handler]
 	engine       *engine.Service
 	gate         *access.Gate
 	platform     *platform.Service
+	avatars      *profile.Avatars
 }
 
 func newTestServer(t *testing.T, kid string) *testServer {
@@ -84,7 +86,7 @@ func newTestServer(t *testing.T, kid string) *testServer {
 	}
 	s := &testServer{db: db, origin: origin, settings: settings, clientSecret: testSecret(32), keys: keys, cipher: cipher, pages: pages}
 	s.rebuild(t)
-	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { s.routes.Load().ServeHTTP(w, r) })
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { (*s.routes.Load()).ServeHTTP(w, r) })
 	server.Start()
 	t.Cleanup(server.Close)
 	return s
@@ -98,11 +100,12 @@ func (s *testServer) rebuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := access.NewGate(authority, e, s.keys)
-	p := platform.New(s.db, e, s.keys, s.cipher, s.settings, s.clientSecret)
+	p := platform.New(s.db, e, s.keys, s.cipher, s.settings, s.clientSecret, s.avatars)
 	s.engine, s.gate, s.platform = e, gate, p
-	s.routes.Store(gateway.Handler(s.settings, e, gate, p, s.pages, 5*time.Second, func(ctx context.Context) bool {
+	handler := gateway.Handler(s.settings, e, gate, p, s.pages, 5*time.Second, func(ctx context.Context) bool {
 		return e.CheckSigningReadiness(ctx) == nil && p.Sessions.CheckReady(ctx) == nil
-	}))
+	})
+	s.routes.Store(&handler)
 }
 
 func testSecret(size int) string {
@@ -139,6 +142,14 @@ func testSigningKey(t *testing.T, id string) signingFixture {
 }
 
 func testDatabase(t *testing.T) *sql.DB {
+	t.Helper()
+	return databaseAtBaseline(t, false)
+}
+
+const m3Migration = "014_application_delivery.sql"
+const p02Migration = "015_acceptance_recovery.sql"
+
+func databaseAtBaseline(t *testing.T, previous bool) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("OPEN_AUTH_INTEGRATION_MYSQL_DSN")
 	if dsn == "" {
@@ -183,6 +194,9 @@ func testDatabase(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	for _, file := range strings.Fields(string(manifest)) {
+		if previous && file == m3Migration {
+			break
+		}
 		ddl, err := os.ReadFile(filepath.Join(schemaDir, file))
 		if err != nil {
 			t.Fatal(err)
@@ -321,6 +335,23 @@ func requestAdmission(t *testing.T, origin, path, credential string, in, out any
 }
 
 var testErrorCode = regexp.MustCompile(`"code":"[A-Z_]+"`)
+
+func assertBusinessError(t *testing.T, r *http.Response, status int, code string) uuid.UUID {
+	t.Helper()
+	defer r.Body.Close()
+	var body struct {
+		Request uuid.UUID `json:"request_id"`
+		Error   struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	err := json.NewDecoder(r.Body).Decode(&body)
+	if err != nil || r.StatusCode != status || body.Error.Code != code || body.Request == uuid.Nil ||
+		r.Header.Get("X-Request-ID") != body.Request.String() {
+		t.Fatalf("%s returned %d/%s, want %d/%s with matching request ID (%v)", r.Request.Method, r.StatusCode, body.Error.Code, status, code, err)
+	}
+	return body.Request
+}
 
 func readJSONResponse(t *testing.T, r *http.Response, out any, status int) {
 	t.Helper()

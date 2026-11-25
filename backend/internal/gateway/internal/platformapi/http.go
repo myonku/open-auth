@@ -2,24 +2,43 @@ package platformapi
 
 import (
 	"context"
-	"net"
 	"net/http"
-	"open-auth/internal/authenticator"
+	"strings"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
+	"open-auth/internal/dbx"
 	"open-auth/internal/engine"
 	"open-auth/internal/gateway/internal/httpx"
 )
 
 func (g routes) protected(write bool, h func(http.ResponseWriter, *http.Request, session.Actor)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w = httpx.Audited(w, r, func(ctx context.Context, status int, code string) error {
+			return g.platform.AuditResponse(ctx, r.Pattern, status, code)
+		}, httpx.BusinessError)
 		if write && r.Header.Get("Origin") != g.protocol.Origin {
 			httpx.BusinessError(w, authenticator.ErrForbidden)
 			return
 		}
 		a, err := g.platform.Sessions.Authenticate(r.Context(), g.cookies.Get(r, "management"), r.Header.Get("X-CSRF-Token"), write)
+		audit := dbx.RequestAudit(r.Context())
+		if org, parseErr := httpx.QueryID(r, "acting_org_id"); parseErr == nil {
+			audit.ActingOrg, audit.ScopeOrg = org, org
+		}
+		if id, parseErr := uuid.Parse(r.PathValue("id")); parseErr == nil {
+			switch {
+			case strings.HasPrefix(r.URL.Path, api+"/management/registrations/"):
+				audit.Registration = id
+			case strings.HasPrefix(r.URL.Path, api+"/management/accounts/"):
+				audit.Subject = id
+			}
+		}
+		if strings.HasPrefix(r.URL.Path, api+"/profile") || strings.HasPrefix(r.URL.Path, api+"/management/me") {
+			audit.Subject = audit.Actor
+		}
 		if err != nil {
 			httpx.BusinessError(w, err)
 			return
@@ -55,6 +74,9 @@ func writePlatformID[T any](g routes, run func(context.Context, session.Actor, u
 
 func publicWrite[T, R any](g routes, run func(context.Context, string, T) (R, error), status int) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		w = httpx.Audited(w, r, func(ctx context.Context, responseStatus int, code string) error {
+			return g.platform.AuditResponse(ctx, r.Pattern, responseStatus, code)
+		}, httpx.BusinessError)
 		if r.Header.Get("Origin") != g.protocol.Origin {
 			httpx.BusinessError(w, authenticator.ErrForbidden)
 			return
@@ -64,8 +86,7 @@ func publicWrite[T, R any](g routes, run func(context.Context, string, T) (R, er
 			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if err := g.platform.Credentials.LimitPublic(r.Context(), host, r.URL.Path); err != nil {
+		if err := g.platform.Credentials.LimitPublic(r.Context(), httpx.ClientIP(r), r.URL.Path); err != nil {
 			httpx.BusinessError(w, err)
 			return
 		}

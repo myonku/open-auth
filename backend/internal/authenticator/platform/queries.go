@@ -2,14 +2,12 @@ package platform
 
 import (
 	"context"
-	"database/sql"
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
-	"open-auth/internal/engine"
 )
 
 type Person struct {
@@ -90,28 +88,6 @@ func (p *Service) Organizations(ctx context.Context, a session.Actor, acting uui
 type Member struct {
 	Person
 	Membership uuid.UUID `json:"membership_id"`
-}
-
-func (p *Service) Members(ctx context.Context, a session.Actor, org uuid.UUID, after uuid.UUID) ([]Member, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,m.id FROM account a
-		LEFT JOIN membership m ON m.account_id=a.id AND m.org_id=? AND m.live_slot=1
-		WHERE (a.id>? OR ?=0x00000000000000000000000000000000) AND
-		((? AND (?=0x00000000000000000000000000000000 OR m.id IS NOT NULL)) OR
-			(m.id IS NOT NULL AND EXISTS(SELECT 1 FROM admin_duty d WHERE d.org_id=? AND d.account_id=? AND d.live_slot=1)))
-		ORDER BY a.id LIMIT 51`, org[:], after[:], after[:], a.System, org[:], org[:], a.ID[:])
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []Member{}
-	for rows.Next() {
-		var m Member
-		if err := rows.Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Membership); err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
 }
 
 type RequestView struct {
@@ -199,27 +175,5 @@ func (p *Service) CheckOrganizationAccess(ctx context.Context, a session.Actor, 
 }
 
 func (p *Service) UpdateProfile(ctx context.Context, a session.Actor, key, display, phone string, version uint64) (operation.Result, error) {
-	if len([]rune(display)) < 1 || len([]rune(display)) > 160 || len([]rune(phone)) > 32 || version == 0 {
-		return operation.Result{}, engine.ErrInput
-	}
-	return p.Operations.Run(ctx, a.ID.String(), "update_profile", key, struct {
-		Display, Phone string
-		Version        uint64
-	}{display, phone, version}, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
-		if err := session.LockActor(ctx, tx, a); err != nil {
-			return operation.Result{}, err
-		}
-		result, err := tx.ExecContext(ctx, "UPDATE account SET display_name=?,phone=NULLIF(?,''),version=version+1 WHERE id=? AND version=?", display, phone, a.ID[:], version)
-		if err != nil {
-			return operation.Result{}, err
-		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return operation.Result{}, err
-		}
-		if n != 1 {
-			return operation.Result{}, authenticator.ErrConflict
-		}
-		return operation.Result{ID: a.ID, State: "completed"}, operation.Audit(ctx, tx, a.ID, uuid.Nil, a.ID, uuid.Nil, op, "update_profile")
-	})
+	return p.Profiles.Legacy(ctx, a, key, display, phone, version)
 }

@@ -4,13 +4,14 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"open-auth/internal/authenticator/access"
+	"open-auth/internal/authenticator/application"
 	"open-auth/internal/engine"
 	"open-auth/internal/gateway/internal/httpx"
 	"open-auth/internal/gateway/webui"
@@ -25,26 +26,36 @@ type Routes struct {
 	issuance       access.IssuanceGate
 	cookies        httpx.Cookies
 	pages          *webui.Pages
+	apps           *application.Service
 }
 
-func New(issuer string, e *engine.Service, gate *access.Gate, pages *webui.Pages) *Routes {
+func New(issuer string, e *engine.Service, gate *access.Gate, apps *application.Service, pages *webui.Pages) *Routes {
 	u, _ := url.Parse(issuer)
 	return &Routes{Origin: u.Scheme + "://" + u.Host, Prefix: strings.TrimSuffix(u.Path, "/"), issuer: issuer, engine: e, gate: gate, tokens: e, issuance: gate,
-		cookies: httpx.Cookies{Secure: u.Scheme == "https"}, pages: pages}
+		cookies: httpx.Cookies{Secure: u.Scheme == "https"}, pages: pages, apps: apps}
 }
 
 func (g *Routes) Register(mux *http.ServeMux, budget time.Duration) {
 	register := func(method, path string, handler http.HandlerFunc) {
 		mux.HandleFunc(method+" "+path, httpx.WithRequest(budget, handler))
 	}
+	audited := func(action string, h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w = httpx.Audited(w, r, func(ctx context.Context, status int, code string) error {
+				return g.apps.AuditResponse(ctx, action, status, code)
+			}, protocolError)
+			h(w, r)
+		}
+	}
 	register("GET", g.Prefix+"/.well-known/openid-configuration", g.discovery)
 	register("GET", g.Prefix+"/oidc/jwks", g.jwks)
-	register("GET", g.Prefix+"/oidc/authorize", g.authorize)
-	register("POST", g.Prefix+"/oidc/login", g.login)
-	register("POST", g.Prefix+"/oidc/token", g.token)
-	register("GET", g.Prefix+"/oidc/userinfo", g.userInfo)
+	register("GET", g.Prefix+"/oidc/authorize", audited("oidc_authorize", g.authorize))
+	register("GET", g.Prefix+"/oidc/interaction/logo", g.logo)
+	register("POST", g.Prefix+"/oidc/login", audited("oidc_login", g.login))
+	register("POST", g.Prefix+"/oidc/token", audited("oidc_token", g.token))
+	register("GET", g.Prefix+"/oidc/userinfo", audited("oidc_userinfo", g.userInfo))
 	register("GET", g.Prefix+"/oidc/logout", g.logoutPage)
-	register("POST", g.Prefix+"/oidc/logout", g.logout)
+	register("POST", g.Prefix+"/oidc/logout", audited("oidc_logout", g.logout))
 }
 
 func (g Routes) discovery(w http.ResponseWriter, _ *http.Request) {
@@ -92,7 +103,24 @@ func (g Routes) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	// The interaction is independently bound to the HttpOnly browser cookie.
 	g.cookies.Set(w, "interaction", result.Interaction, 600, true)
-	g.pages.Login(w, g.Prefix+"/oidc/login", result.Interaction, false, http.StatusOK)
+	logo := ""
+	if result.Registration != uuid.Nil {
+		logo = g.Prefix + "/oidc/interaction/logo"
+	}
+	g.pages.Login(w, g.Prefix+"/oidc/login", result.Interaction, logo, false, http.StatusOK)
+}
+
+func (g Routes) logo(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		http.NotFound(w, r)
+		return
+	}
+	img, err := g.apps.LoginLogo(r.Context(), g.cookies.Get(r, "interaction"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	httpx.WriteImage(w, img)
 }
 
 func (g Routes) login(w http.ResponseWriter, r *http.Request) {
@@ -105,10 +133,15 @@ func (g Routes) login(w http.ResponseWriter, r *http.Request) {
 		protocolError(w, engine.ErrInput)
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip := httpx.ClientIP(r)
 	result, err := g.engine.Login(r.Context(), interaction, r.PostForm.Get("username"), r.PostForm.Get("password"), ip)
 	if errors.Is(err, engine.ErrGrant) {
-		g.pages.Login(w, g.Prefix+"/oidc/login", interaction, true, http.StatusUnauthorized)
+		logo := ""
+		if _, err := g.apps.LoginLogo(r.Context(), interaction); err == nil {
+			logo = g.Prefix + "/oidc/interaction/logo"
+		}
+		httpx.AuditCode(w, "INVALID_GRANT")
+		g.pages.Login(w, g.Prefix+"/oidc/login", interaction, logo, true, http.StatusUnauthorized)
 		return
 	}
 	if err != nil {
@@ -223,6 +256,7 @@ func (g Routes) userInfo(w http.ResponseWriter, r *http.Request) {
 	subject, err := g.gate.UserInfo(r.Context(), httpx.Bearer(r))
 	if errors.Is(err, engine.ErrGrant) {
 		w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+		httpx.AuditCode(w, "invalid_token")
 		httpx.JSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
 		return
 	}
@@ -246,5 +280,6 @@ func protocolError(w http.ResponseWriter, err error) {
 	case errors.Is(err, engine.ErrRateLimit):
 		status, code = http.StatusTooManyRequests, "temporarily_unavailable"
 	}
+	httpx.AuditCode(w, code)
 	httpx.JSON(w, status, map[string]string{"error": code})
 }

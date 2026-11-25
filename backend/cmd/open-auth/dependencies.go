@@ -18,12 +18,13 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"open-auth/internal/authenticator/platform"
+	"open-auth/internal/authenticator/profile"
 	"open-auth/internal/config"
 	"open-auth/internal/config/secret"
 	"open-auth/internal/engine"
 )
 
-const schemaBaseline = 3
+const schemaBaseline = 5
 
 type dependencies struct {
 	db           *sql.DB
@@ -205,6 +206,25 @@ func (d *dependencies) checkAvatars(ctx context.Context) error {
 		return errors.New("MongoDB avatar collection is unavailable")
 	}
 	return nil
+}
+
+func (d *dependencies) reapAvatars(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	avatars := profile.NewAvatars(d.avatarDB)
+	for ctx.Err() == nil {
+		work, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err := avatars.Reap(work, d.db)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			slog.Warn("avatar cleanup deferred", "result", "AVATAR_CLEANUP_FAILED")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 type mailProbe struct {

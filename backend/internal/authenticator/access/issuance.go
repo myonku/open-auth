@@ -67,6 +67,9 @@ func (g *Gate) lockPolicy(ctx context.Context, tx *sql.Tx, b engine.BindingEvide
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, engine.ErrGrant
 	}
+	if err == nil {
+		dbx.RequestAudit(ctx).ScopeOrg = base
+	}
 	if err != nil || !enabled.Bool || !enabled.Valid {
 		return p, err
 	}

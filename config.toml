@@ -19,6 +19,7 @@ max_connections = 20
 
 [mongo]
 uri_ref = "env:OPEN_AUTH_MONGO_URI"
+# Local setup and start pass the paired name through OPEN_AUTH_MONGO_DATABASE.
 database = "open_auth"
 
 [smtp]

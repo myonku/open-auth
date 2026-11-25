@@ -20,12 +20,12 @@ import { noneOrId, option, ReasonField } from '../../components/forms/management
 import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useResource } from '../../hooks/useResource';
 import { useSession } from '../../router/session';
+import ProfileSection from './ProfileSection';
 
 export default function Account() {
   const { t } = useTranslation(['management', 'common', 'navigation', 'auth']);
   const label = useDomainLabel();
-  const { me, reload } = useSession();
-  const notifications = useNotifications();
+  const { me } = useSession();
   const title = t('navigation:pages.account');
 
   return (
@@ -37,16 +37,7 @@ export default function Account() {
             <Chip size="small" label={label(me.state)} />
             {me.frozen && <Chip size="small" color="warning" label={label('frozen')} />}
           </Stack>
-          <MutationForm key={me.version} endpoint="/management/me/profile" action={t('account.saveProfile')} lookupReceipt
-            fields={(data) => ({
-              display_name: text(data, 'display_name'), phone: text(data, 'phone'), expected_version: me.version,
-            })}
-            onSuccess={() => { reload(); notifications.show(t('account.profileSaved'), { severity: 'success', autoHideDuration: 3000 }); }}
-            onConflict={reload}>
-            <Field label={t('common:fields.displayName')} name="display_name" required autoComplete="name" defaultValue={me.display_name}
-              slotProps={{ htmlInput: { maxLength: 160 } }} />
-            <Field label={t('account.phoneOptional')} name="phone" type="tel" autoComplete="tel" defaultValue={me.phone} />
-          </MutationForm>
+          <ProfileSection />
         </Section>
         <Section title={t('account.security')}>
           <Typography>{me.email || t('account.unboundEmail')}</Typography>

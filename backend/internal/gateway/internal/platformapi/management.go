@@ -2,9 +2,12 @@ package platformapi
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator/operation"
@@ -38,8 +41,34 @@ func (g routes) registerManagement(register registerRoute) {
 			httpx.BusinessError(w, err)
 			return
 		}
-		out, err := p.MemberPage(r.Context(), a, org, r.URL.Query().Get("cursor"))
+		out, err := p.MemberPage(r.Context(), a, org, r.URL.Query().Get("cursor"), r.URL.Query().Get("q"), false)
 		reply(w, out, err, http.StatusOK)
+	}))
+	register("GET "+api+"/management/accounts/export", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		org, err := httpx.QueryID(r, "acting_org_id")
+		if err != nil {
+			httpx.BusinessError(w, err)
+			return
+		}
+		q := r.URL.Query()
+		page, err := p.MemberPage(r.Context(), a, org, q.Get("cursor"), q.Get("q"), true)
+		if err != nil {
+			httpx.BusinessError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="openauth-members.csv"`)
+		if page.Next != "" {
+			w.Header().Set("X-Next-Cursor", page.Next)
+		}
+		writer := csv.NewWriter(w)
+		if q.Get("cursor") == "" {
+			_ = writer.Write([]string{"account_id", "login_name", "display_name", "state", "frozen", "membership_id"})
+		}
+		for _, m := range page.Data {
+			_ = writer.Write([]string{m.ID.String(), m.Login, safeCSV(m.Display), m.State, strconv.FormatBool(m.Frozen), m.Membership.String()})
+		}
+		writer.Flush()
 	}))
 	register("GET "+api+"/management/duties", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		org, err := httpx.QueryID(r, "acting_org_id")
@@ -85,7 +114,7 @@ func (g routes) registerManagement(register registerRoute) {
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("GET "+api+"/management/operations/by-key/{key}", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
-		out, err := p.Operations.LookupByKey(r.Context(), a.ID, r.PathValue("key"))
+		out, err := p.OperationStatus(r.Context(), a, uuid.Nil, uuid.Nil, r.PathValue("key"))
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("GET "+api+"/management/operations/{id}", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
@@ -94,7 +123,12 @@ func (g routes) registerManagement(register registerRoute) {
 			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
-		out, err := p.Operations.Lookup(r.Context(), a.ID, id)
+		org, err := httpx.QueryID(r, "acting_org_id")
+		if err != nil {
+			httpx.BusinessError(w, err)
+			return
+		}
+		out, err := p.OperationStatus(r.Context(), a, id, org, "")
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("POST "+api+"/management/accounts", writePlatform(g, p.CreateAccount))
@@ -117,4 +151,12 @@ func (g routes) registerManagement(register registerRoute) {
 	register("POST "+api+"/management/me/profile", writePlatform(g, func(ctx context.Context, a session.Actor, key string, in profile) (operation.Result, error) {
 		return p.UpdateProfile(ctx, a, key, strings.TrimSpace(in.Display), strings.TrimSpace(in.Phone), in.Version)
 	}))
+}
+
+func safeCSV(value string) string {
+	trimmed := strings.TrimLeftFunc(value, unicode.IsSpace)
+	if len(trimmed) > 0 && strings.ContainsRune("=+-@", rune(trimmed[0])) {
+		return "'" + value
+	}
+	return value
 }

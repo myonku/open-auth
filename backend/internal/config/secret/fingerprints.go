@@ -3,11 +3,21 @@ package secret
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"slices"
 	"strconv"
 )
+
+// Derive recreates a scoped opaque reference from its persisted version and ID.
+func (f Fingerprints) Derive(version uint16, purpose, value string) (string, bool) {
+	if _, ok := f.keys[version]; !ok {
+		return "", false
+	}
+	digest := f.sum(version, purpose, value)
+	return base64.RawURLEncoding.EncodeToString(digest[:]), true
+}
 
 // Fingerprints computes versioned, purpose-separated digests for opaque material.
 type Fingerprints struct {

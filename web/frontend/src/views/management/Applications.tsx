@@ -2,21 +2,24 @@ import { useMemo, useState } from 'react';
 import AddRounded from '@mui/icons-material/AddRounded';
 import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
 import HubOutlined from '@mui/icons-material/HubOutlined';
+import AppsRounded from '@mui/icons-material/AppsRounded';
+import SettingsOutlined from '@mui/icons-material/SettingsOutlined';
 import Alert from '@mui/material/Alert';
+import Avatar from '@mui/material/Avatar';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import Chip from '@mui/material/Chip';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { GridActionsCellItem, type GridColDef } from '@mui/x-data-grid';
+import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { EMPTY_ID, scoped, type Application, type Organization, type Member, type Result, type Source } from '../../api/management';
 import ActionDialog from '../../components/common/ActionDialog';
 import { Failure, Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
-import RecordsGrid from '../../components/common/RecordsGrid';
+import RecordsGrid, { recordActions } from '../../components/common/RecordsGrid';
 import ResultDialog from '../../components/common/ResultDialog';
 import Section from '../../components/common/Section';
 import Field from '../../components/forms/Field';
@@ -26,6 +29,7 @@ import { useDomainLabel } from '../../i18n/useDomainLabel';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useResource } from '../../hooks/useResource';
 import { useSession } from '../../router/session';
+import ApplicationLifecycle from './ApplicationLifecycle';
 
 const emptyApplications: Application[] = [];
 const emptySources: Source[] = [];
@@ -37,21 +41,32 @@ export default function Applications() {
   const [creating, setCreating] = useState(false);
   const [result, setResult] = useState<Result>();
   const [application, setApplication] = useState<Application>();
+  const [configuring, setConfiguring] = useState<string>();
   const query = useResource<Application[]>(scoped('registrations', organization));
   const directory = useResource<Organization[]>('/management/directory');
   const names = useMemo(() => new Map(directory.data?.map((org) => [org.id, org.name])), [directory.data]);
   const columns = useMemo<GridColDef<Application>[]>(() => [
-    { field: 'name', headerName: t('applications.fields.application'), flex: 1, minWidth: 140 },
+    { field: 'name', headerName: t('applications.fields.application'), flex: 1, minWidth: 140, renderCell: ({ row }) => (
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center', height: '100%', overflow: 'hidden' }}>
+        <Avatar src={row.has_logo ? '/v1' + scoped('registrations/' + row.id + '/logo', organization, { v: row.branding_version }) : undefined}
+          sx={{ width: 24, height: 24 }}><AppsRounded fontSize="small" /></Avatar>
+        <Typography variant="body2" noWrap>{row.name}</Typography>
+      </Stack>
+    ) },
     { field: 'base_id', headerName: label('base'), minWidth: 160, valueFormatter: (id: string) => names.get(id) ?? id },
     { field: 'app_key', headerName: t('applications.fields.key'), minWidth: 140 },
     { field: 'client_id', headerName: t('applications.fields.clientId'), minWidth: 160 },
     { field: 'audience', headerName: t('applications.fields.audience'), minWidth: 140 },
     { field: 'state', headerName: t('fields.state'), minWidth: 100, renderCell: ({ row }) => <Chip size="small" label={label(row.state)} /> },
-    {
-      field: 'actions', type: 'actions', headerName: t('fields.actions'),
-      getActions: ({ row }) => [<GridActionsCellItem key="sources" icon={<HubOutlined />} label={t('applications.sources.label')} onClick={() => setApplication(row)} />],
-    },
-  ], [names, label, t]);
+    recordActions<Application>(t('fields.actions'), (row) => [
+      { id: 'sources', icon: <HubOutlined />, label: t('applications.sources.label'), onClick: () => setApplication(row) },
+      ...(me.system_admin ? [{
+        id: 'settings', icon: <SettingsOutlined />, label: t('applications.lifecycle.title'), onClick: () => setConfiguring(row.id),
+      }] : []),
+    ]),
+  ], [names, label, t, me.system_admin, organization]);
+
+  const selected = query.data?.find((row) => row.id === configuring);
 
   const title = t('navigation:pages.applications');
   return (
@@ -95,6 +110,8 @@ export default function Applications() {
         </ActionDialog>
       )}
       {application && <Sources key={application.id} application={application} onClose={() => setApplication(undefined)} />}
+      {selected && <ApplicationLifecycle application={selected} onClose={() => setConfiguring(undefined)} onReload={query.reload}
+        onResult={(value) => { setConfiguring(undefined); setResult(value); }} />}
       {result && <ResultDialog result={result} onClose={() => setResult(undefined)} />}
     </PageContainer>
   );
@@ -117,12 +134,10 @@ function Sources({ application, onClose }: { application: Application; onClose: 
       field: 'active', headerName: t('fields.state'), minWidth: 100,
       renderCell: ({ row }) => <Chip size="small" label={row.active ? label('active') : t('applications.sources.ended')} />,
     },
-    {
-      field: 'actions', type: 'actions', headerName: t('fields.actions'),
-      getActions: ({ row }) => row.active && row.kind !== 'root_distribution' ? [
-        <GridActionsCellItem key="revoke" icon={<DeleteOutlineRounded />} label={t('applications.sources.revoke')} onClick={() => { setGranting(false); setRevoking(row); }} />,
-      ] : [],
-    },
+    recordActions<Source>(t('fields.actions'), (row) => row.active && row.kind !== 'root_distribution' ? [{
+      id: 'revoke', icon: <DeleteOutlineRounded />, label: t('applications.sources.revoke'),
+      onClick: () => { setGranting(false); setRevoking(row); },
+    }] : []),
   ], [label, t]);
   const available = sources.data?.filter((source) =>
     source.active && source.organization_id === organization && source.kind.endsWith('distribution')) ?? emptySources;

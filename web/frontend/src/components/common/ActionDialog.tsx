@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -13,9 +13,10 @@ export default function ActionDialog({ title, onClose, children, wide }: {
   wide?: boolean;
 }) {
   const { t } = useTranslation('common');
+  const titleId = useId();
   return (
-    <Dialog open fullWidth maxWidth={wide ? 'md' : 'sm'} onClose={onClose} aria-labelledby="management-dialog-title">
-      <DialogTitle id="management-dialog-title">{title}</DialogTitle>
+    <Dialog open fullWidth maxWidth={wide ? 'md' : 'sm'} onClose={onClose} aria-labelledby={titleId}>
+      <DialogTitle id={titleId}>{title}</DialogTitle>
       <DialogContent dividers>{children}</DialogContent>
       <DialogActions><Button onClick={onClose}>{t('actions.close')}</Button></DialogActions>
     </Dialog>

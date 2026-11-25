@@ -9,6 +9,7 @@ export default {
     approvals: '审批工作台',
     organizations: '组织与成员',
     applications: '应用与授权',
+    audit: '审计记录',
     notFound: '页面不存在',
   },
   groups: {

@@ -25,11 +25,31 @@ export async function getDocument(path: string, signal: AbortSignal) {
 }
 
 export async function post<T>(path: string, data: object, key: string = crypto.randomUUID()): Promise<T> {
+  return write<T>('POST', path, data, key);
+}
+
+export async function write<T>(method: 'POST' | 'PATCH', path: string, data: object, key: string): Promise<T> {
+  return mutation<T>(path, method, key, JSON.stringify(data), { 'Content-Type': 'application/json' });
+}
+
+export async function avatarMutation<T>(file: File | undefined, version: string, key: string): Promise<T> {
+  return mutation<T>('/profile/avatar', file ? 'PUT' : 'DELETE', key, file, {
+    'If-Match': '"' + version + '"',
+    ...(file ? { 'Content-Type': file.type } : {}),
+  });
+}
+
+async function mutation<T>(path: string, method: string, key: string, body: BodyInit | undefined, headers: Record<string, string>) {
   const csrf = document.cookie.match(/(?:^|;\s*)(?:__Host-)?open_auth_csrf=([^;]*)/)?.[1] ?? '';
   const response = await request(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf, 'Idempotency-Key': key },
-    body: JSON.stringify(data),
+    method, body,
+    headers: { ...headers, 'X-CSRF-Token': csrf, 'Idempotency-Key': key },
   });
   return response.status === 204 ? undefined as T : response.json();
+}
+
+export async function getCSV(path: string, signal: AbortSignal) {
+  const response = await request(path, { signal });
+  if (!response.headers.get('Content-Type')?.startsWith('text/csv')) throw new ApiError(502);
+  return { data: await response.text(), cursor: response.headers.get('X-Next-Cursor') };
 }

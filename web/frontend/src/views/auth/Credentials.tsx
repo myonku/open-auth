@@ -4,6 +4,7 @@ import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import AuthLayout from '../../layouts/AuthLayout';
 import Field, { PasswordField } from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
@@ -16,7 +17,7 @@ function SignInLink() {
 
 function AccountLink() {
   const { t } = useTranslation('common');
-  return <Button href="/account" variant="outlined" fullWidth>{t('actions.backToAccount')}</Button>;
+  return <Button component={Link} to="/account" variant="outlined" fullWidth>{t('actions.backToAccount')}</Button>;
 }
 
 export function Recovery() {
@@ -25,7 +26,7 @@ export function Recovery() {
   return (
     <AuthLayout title={t('credentials.recovery.title')} footer={
       <>
-        <Button href="/credentials/action" variant="outlined" fullWidth>{t('credentials.useActionCode')}</Button>
+        <Button component={Link} to="/credentials/action" variant="outlined" fullWidth>{t('credentials.useActionCode')}</Button>
         <SignInLink />
       </>
     }>
@@ -77,7 +78,7 @@ export function ChangePassword() {
   const { t } = useTranslation('auth');
   const [done, setDone] = useState(false);
   return (
-    <AuthLayout title={t('credentials.changePassword.title')} footer={done ? <SignInLink /> : <AccountLink />}>
+    <AuthLayout title={t('credentials.changePassword.title')} showAccountMenu={!done} footer={done ? <SignInLink /> : <AccountLink />}>
       {done ? <Alert severity="success">{t('credentials.changePassword.done')}</Alert> : (
         <MutationForm endpoint="/credentials/password" action={t('credentials.changePassword.submit')} onSuccess={() => setDone(true)}
           fields={(data) => ({ current_password: text(data, 'current'), new_password: text(data, 'new') })}>
@@ -97,7 +98,7 @@ export function ManageEmail({ email, code }: { email: string; code: string }) {
   const verify = Boolean(code || enterCode);
 
   return (
-    <AuthLayout title={t('credentials.manageEmail.title')} footer={done ? <SignInLink /> : <AccountLink />}>
+    <AuthLayout title={t('credentials.manageEmail.title')} showAccountMenu={!done} footer={done ? <SignInLink /> : <AccountLink />}>
       {done ? <Alert severity="success">{t('credentials.manageEmail.done')}</Alert> : (
         <>
           <Typography color="text.secondary">{email ? t('credentials.manageEmail.boundAddress', { email }) : t('credentials.manageEmail.unbound')}</Typography>

@@ -9,6 +9,7 @@ import AccountCircleRounded from '@mui/icons-material/AccountCircleRounded';
 import FactCheckRounded from '@mui/icons-material/FactCheckRounded';
 import AccountTreeRounded from '@mui/icons-material/AccountTreeRounded';
 import AppsRounded from '@mui/icons-material/AppsRounded';
+import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 
 interface NavigationItem {
   titleKey: (typeof pageKeys)[keyof typeof pageKeys];
@@ -32,38 +33,40 @@ const pageKeys = {
   '/approvals': 'pages.approvals',
   '/organizations': 'pages.organizations',
   '/applications': 'pages.applications',
+  '/audit': 'pages.audit',
 } as const;
 
 function item(path: keyof typeof pageKeys, icon: ReactNode, children?: NavigationItem[]): NavigationItem {
   return { path, titleKey: pageKeys[path], icon, children };
 }
 
-export const publicNavigation: NavigationGroup[] = [{
-  id: 'public',
-  items: [
-    item('/', <HomeRounded />),
-    item('/onboarding', <LayersRounded />, [
-      item('/onboarding', <ListAltRounded />),
-      item('/onboarding/guide', <DescriptionRounded />),
-      item('/onboarding/protocol', <ArticleRounded />),
-    ]),
-    item('/register', <PersonAddRounded />),
-  ],
-}];
+const publicItems = [
+  item('/', <HomeRounded />),
+  item('/onboarding', <LayersRounded />, [
+    item('/onboarding', <ListAltRounded />),
+    item('/onboarding/guide', <DescriptionRounded />),
+    item('/onboarding/protocol', <ArticleRounded />),
+  ]),
+];
 
-export function consoleNavigation(manager: boolean): NavigationGroup[] {
-  return [
-    ...publicNavigation,
-    {
-      id: 'workspace',
-      items: [
-        item('/account', <AccountCircleRounded />),
-        item('/approvals', <FactCheckRounded />),
-        ...(manager ? [
-          item('/organizations', <AccountTreeRounded />),
-          item('/applications', <AppsRounded />),
-        ] : []),
-      ],
-    },
-  ];
+export function dashboardNavigation(manager: boolean | undefined, showRegister: boolean): NavigationGroup[] {
+  const navigation: NavigationGroup[] = [{
+    id: 'public',
+    items: showRegister ? [...publicItems, item('/register', <PersonAddRounded />)] : publicItems,
+  }];
+  if (manager === undefined) return navigation;
+
+  navigation.push({
+    id: 'workspace',
+    items: [
+      item('/account', <AccountCircleRounded />),
+      item('/approvals', <FactCheckRounded />),
+      ...(manager ? [
+        item('/organizations', <AccountTreeRounded />),
+        item('/applications', <AppsRounded />),
+        item('/audit', <ReceiptLongOutlined />),
+      ] : []),
+    ],
+  });
+  return navigation;
 }

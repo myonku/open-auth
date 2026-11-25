@@ -26,6 +26,8 @@ type NewOrganization struct {
 }
 
 func (p *Service) CreateOrganization(ctx context.Context, a session.Actor, key string, in NewOrganization) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ScopeOrg, audit.Subject = in.Parent, in.Candidate
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" || len([]rune(in.Name)) > 160 || in.Candidate == uuid.Nil || in.Candidate == a.ID || (a.System && !operation.ValidReason(in.Reason)) {
 		return operation.Result{}, engine.ErrInput
@@ -111,6 +113,8 @@ type DirectMembership struct {
 }
 
 func (p *Service) ChangeMembership(ctx context.Context, a session.Actor, key string, in DirectMembership) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ActingOrg, audit.ScopeOrg, audit.Subject = in.Org, in.Org, in.Account
 	if !operation.ValidReason(in.Reason) || in.Account == a.ID || in.Account == uuid.Nil || in.Org == uuid.Nil {
 		return operation.Result{}, engine.ErrInput
 	}
@@ -176,6 +180,8 @@ type OrganizationChange struct {
 }
 
 func (p *Service) ChangeOrganization(ctx context.Context, a session.Actor, id uuid.UUID, key string, in OrganizationChange) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ActingOrg, audit.ScopeOrg = in.Org, id
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Version == 0 || !operation.ValidReason(in.Reason) || (!in.Archive && (in.Name == "" || len([]rune(in.Name)) > 160)) {
 		return operation.Result{}, engine.ErrInput
@@ -264,6 +270,8 @@ type DutyChange struct {
 }
 
 func (p *Service) ChangeDuty(ctx context.Context, a session.Actor, key string, in DutyChange) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ActingOrg, audit.ScopeOrg, audit.Subject = in.Org, in.Target, in.Account
 	if !operation.ValidReason(in.Reason) || (in.Account == uuid.Nil && in.Remove == uuid.Nil) || in.Account == a.ID {
 		return operation.Result{}, engine.ErrInput
 	}

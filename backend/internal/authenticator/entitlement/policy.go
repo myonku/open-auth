@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strconv"
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
+	"open-auth/internal/authenticator/delivery"
 )
 
 const EffectiveSources = `WITH RECURSIVE live AS (
@@ -19,16 +19,19 @@ const EffectiveSources = `WITH RECURSIVE live AS (
 	WHERE s.ended_at IS NULL AND o.state='active'
 )`
 
+// EligibilityPredicate uses account a, base o and the live grant CTE above.
+const EligibilityPredicate = `(
+		EXISTS(SELECT 1 FROM membership m WHERE m.account_id=a.id AND m.org_id=o.id AND m.live_slot=1 AND m.started_at<=UTC_TIMESTAMP(6))
+		OR EXISTS(SELECT 1 FROM admin_duty d JOIN organization duty_org ON duty_org.id=d.org_id
+			WHERE d.account_id=a.id AND d.live_slot=1 AND duty_org.state='active' AND a.home_base_id=o.id AND
+			((duty_org.kind='base' AND duty_org.id=o.id) OR (duty_org.kind='department' AND duty_org.parent_id=o.id)))
+		OR EXISTS(SELECT 1 FROM live s JOIN membership m ON m.org_id=s.holder_org_id AND m.live_slot=1
+			WHERE m.account_id=a.id AND (s.kind='org_use' OR (s.kind='member_use' AND m.id=s.membership_id))))`
+
 func Eligible(ctx context.Context, tx *sql.Tx, account, registration, base uuid.UUID) (bool, error) {
 	var yes bool
-	err := tx.QueryRowContext(ctx, EffectiveSources+` SELECT
-		EXISTS(SELECT 1 FROM membership m WHERE m.account_id=? AND m.org_id=? AND m.live_slot=1 AND m.started_at<=UTC_TIMESTAMP(6))
-		OR EXISTS(SELECT 1 FROM admin_duty d JOIN organization o ON o.id=d.org_id JOIN account a ON a.id=d.account_id
-			WHERE d.account_id=? AND d.live_slot=1 AND o.state='active' AND a.home_base_id=? AND
-			((o.kind='base' AND o.id=?) OR (o.kind='department' AND o.parent_id=?)))
-		OR EXISTS(SELECT 1 FROM live s JOIN membership m ON m.org_id=s.holder_org_id AND m.live_slot=1
-			WHERE m.account_id=? AND (s.kind='org_use' OR (s.kind='member_use' AND m.id=s.membership_id)))`,
-		registration[:], account[:], base[:], account[:], base[:], base[:], base[:], account[:]).Scan(&yes)
+	err := tx.QueryRowContext(ctx, EffectiveSources+` SELECT COALESCE((SELECT `+EligibilityPredicate+`
+		FROM account a JOIN organization o ON o.id=? WHERE a.id=?),FALSE)`, registration[:], base[:], account[:]).Scan(&yes)
 	return yes, err
 }
 
@@ -104,40 +107,34 @@ func PublishChanges(ctx context.Context, tx *sql.Tx, before map[uuid.UUID]bool, 
 }
 
 func Publish(ctx context.Context, tx *sql.Tx, operation, registration, account uuid.UUID, allowed, immediate bool) error {
-	var stream uuid.UUID
-	var seq uint64
 	var subject string
-	err := tx.QueryRowContext(ctx, `SELECT d.stream_epoch,d.committed_seq,s.external_subject FROM delivery_progress d
-		JOIN app_subject s ON s.registration_id=d.registration_id WHERE d.registration_id=? AND s.account_id=?`, registration[:], account[:]).
-		Scan(&stream, &seq, &subject)
+	var admitted, active bool
+	err := tx.QueryRowContext(ctx, `SELECT s.external_subject,s.first_admitted_at IS NOT NULL,a.state='active' AND NOT a.frozen
+		FROM app_subject s JOIN account a ON a.id=s.account_id WHERE s.registration_id=? AND s.account_id=?`,
+		registration[:], account[:]).Scan(&subject, &admitted, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	seq++
-	if _, err := tx.ExecContext(ctx, "UPDATE delivery_progress SET committed_seq=? WHERE registration_id=?", seq, registration[:]); err != nil {
+	allowed = allowed && active
+	payload := delivery.Payload{Scope: "subject", Subject: subject, Eligibility: &allowed, Mode: "normal"}
+	kind := "eligibility_changed"
+	if immediate {
+		kind, payload.Mode = "access_revoked", "instant"
+	}
+	// A bound token may already require a cutoff even if no subject has been exposed.
+	if !admitted {
+		kind, payload = "watermark", delivery.Payload{Scope: "registration"}
+	}
+	seq, err := delivery.Publish(ctx, tx, operation, registration, kind, payload, immediate && admitted)
+	if err != nil {
 		return err
 	}
-	mode := "normal"
 	if immediate {
-		mode = "immediate"
-		if _, err := tx.ExecContext(ctx, "UPDATE app_subject SET instant_cutoff=? WHERE registration_id=? AND account_id=?", seq, registration[:], account[:]); err != nil {
-			return err
-		}
+		_, err = tx.ExecContext(ctx, "UPDATE app_subject SET instant_cutoff=? WHERE registration_id=? AND account_id=?", seq, registration[:], account[:])
 	}
-	id := uuid.New()
-	kind := "eligibility_changed"
-	var cutoff any
-	if immediate {
-		kind = "access_revoked"
-		cutoff = seq
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO outbox_event (event_id,operation_id,registration_id,stream_epoch,seq,event_type,safe_payload,committed_at,next_attempt_at)
-		VALUES (?,?,?,?,?,?,JSON_OBJECT('scope','subject','subject',?,'eligibility',CAST(? AS JSON),'revocation_mode',?,'instant_cutoff',CAST(? AS CHAR)),
-			UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))`,
-		id[:], operation[:], registration[:], stream[:], seq, kind, subject, strconv.FormatBool(allowed), mode, cutoff)
 	return err
 }
 

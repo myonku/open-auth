@@ -16,6 +16,7 @@
 - 初次启动前想修改端口或登录名时，先运行 `./scripts/dev/setup.ps1 -PrepareOnly`，编辑 `.env.development`，再运行 setup 和 start。变量及默认值见 [.env.example](../.env.example)。
 - 文件使用 `OPEN_AUTH_名称='值'`，支持空行及整行 `#` 注释。用 `\'` 表示值里的单引号。单引号内的美元符按字面读取。启动脚本将这份配置同时用作 Compose 和后端的开发环境基准。
 - 修改 HTTP 端口时一起调整监听、issuer、平台回调和邮件链接地址。MySQL、MongoDB 及 Mailpit 的端口按文件中的 Compose 配置运行。DSN、Mongo URI 和 SMTP 地址留空时由这些本地值推导。
+- 默认开发 MySQL `open_auth_development` 配对 MongoDB `open_auth`。其他本地 MySQL 库默认配对同名 MongoDB 库，可以通过 `OPEN_AUTH_MONGO_DATABASE` 指定独立库。已有库先按[数据库基线](../schemas/README.md)升级，再运行 setup 配对。
 - 已有 MySQL、MongoDB 卷的密码应填入实际初始化卷时使用的值。继续使用同一个身份库时，保留相应的平台客户端秘密、签名环、指纹环和信封密钥。
 - `.env.development` 由 Git 忽略，仅供本机保管。系统管理员恢复时，在文件中改为更高的 `OPEN_AUTH_ADMIN_CONFIG_VERSION`，更新登录名或密码后重新启动。相同版本启动会复用既有账号。
 - 保留业务数据的库迁移按 [MySQL 基线说明](../schemas/README.md) 执行。开发 setup 对已有表的库检查版本。

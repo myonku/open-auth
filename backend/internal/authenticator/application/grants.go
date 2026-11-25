@@ -38,6 +38,7 @@ type NewApplication struct {
 }
 
 func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key string, in NewApplication) (operation.Result, error) {
+	dbx.RequestAudit(ctx).ScopeOrg = in.Base
 	if !a.System {
 		return operation.Result{}, authenticator.ErrForbidden
 	}
@@ -88,6 +89,8 @@ type GrantRequest struct {
 }
 
 func (p *Service) Grant(ctx context.Context, a session.Actor, key string, in GrantRequest) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ActingOrg, audit.ScopeOrg, audit.Registration = in.Org, in.Org, in.Registration
 	if a.System {
 		return operation.Result{}, authenticator.ErrForbidden
 	}
@@ -166,6 +169,8 @@ type Revocation struct {
 }
 
 func (p *Service) RevokeGrant(ctx context.Context, a session.Actor, id uuid.UUID, key string, in Revocation) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ActingOrg, audit.ScopeOrg = in.Org, in.Org
 	if !operation.ValidReason(in.Reason) {
 		return operation.Result{}, engine.ErrInput
 	}

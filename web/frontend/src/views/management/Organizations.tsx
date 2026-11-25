@@ -7,19 +7,22 @@ import KeyOutlined from '@mui/icons-material/KeyOutlined';
 import PersonAddOutlined from '@mui/icons-material/PersonAddOutlined';
 import PersonRemoveOutlined from '@mui/icons-material/PersonRemoveOutlined';
 import Button from '@mui/material/Button';
+import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
-import { GridActionsCellItem, type GridColDef } from '@mui/x-data-grid';
+import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
 import { EMPTY_ID, scoped, type Member, type Organization, type Result } from '../../api/management';
 import ActionDialog from '../../components/common/ActionDialog';
 import { Failure } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
-import RecordsGrid from '../../components/common/RecordsGrid';
+import RecordsGrid, { recordActions } from '../../components/common/RecordsGrid';
 import ResultDialog from '../../components/common/ResultDialog';
+import Field from '../../components/forms/Field';
+import { useCSVDownload } from '../../hooks/useCSVDownload';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useResource } from '../../hooks/useResource';
@@ -58,12 +61,14 @@ export default function Organizations() {
   const [tab, setTab] = useState('organizations');
   const [selectedScope, setSelectedScope] = useState(organization);
   const [cursors, setCursors] = useState(['']);
+  const [search, setSearch] = useState('');
+  const csv = useCSVDownload();
   const [mode, setMode] = useState<Mode>();
   const [result, setResult] = useState<Result>();
 
   const organizations = useResource<Organization[]>(scoped('organizations', organization));
   const accounts = useResource<{ data: Member[]; next_cursor?: string }>(
-    tab === 'members' ? scoped('accounts', selectedScope, { cursor: cursors.at(-1) ?? '' }) : null,
+    tab === 'members' ? scoped('accounts', selectedScope, { cursor: cursors.at(-1) ?? '', q: search }) : null,
   );
   const duties = useResource<Member[]>(tab === 'duties' && selectedScope !== EMPTY_ID ? scoped('duties', selectedScope) : null);
   const orgs = organizations.data ?? emptyOrganizations;
@@ -73,6 +78,7 @@ export default function Organizations() {
   function selectOrg(id: string) {
     setSelectedScope(id);
     setCursors(['']);
+    setSearch('');
     setTab('members');
   }
 
@@ -80,20 +86,17 @@ export default function Organizations() {
     { field: 'name', headerName: t('fields.organization'), flex: 1, minWidth: 150 },
     { field: 'kind', headerName: t('organizations.columns.kind'), minWidth: 110, valueFormatter: label },
     { field: 'state', headerName: t('fields.state'), minWidth: 110, renderCell: ({ row }) => <Chip size="small" label={label(row.state)} /> },
-    {
-      field: 'actions', type: 'actions', headerName: t('fields.actions'),
-      getActions: ({ row }) => [
-        ...(me.system_admin || row.id === organization ? [
-          <GridActionsCellItem key="members" icon={<GroupOutlined />} label={t('organizations.actions.viewMembers')} onClick={() => selectOrg(row.id)} showInMenu />,
-        ] : []),
-        ...(row.state === 'active' ? [
-          <GridActionsCellItem key="rename" icon={<EditOutlined />} label={t('organizations.actions.rename')} onClick={() => setMode({ kind: 'rename', org: row })} showInMenu />,
-        ] : []),
-        ...(row.state === 'active' && (me.system_admin || row.parent_id === organization) ? [
-          <GridActionsCellItem key="archive" icon={<ArchiveOutlined />} label={t('organizations.actions.archive')} onClick={() => setMode({ kind: 'archive', org: row })} showInMenu />,
-        ] : []),
-      ],
-    },
+    recordActions<Organization>(t('fields.actions'), (row) => [
+      ...(me.system_admin || row.id === organization ? [{
+        id: 'members', icon: <GroupOutlined />, label: t('organizations.actions.viewMembers'), onClick: () => selectOrg(row.id),
+      }] : []),
+      ...(row.state === 'active' ? [{
+        id: 'rename', icon: <EditOutlined />, label: t('organizations.actions.rename'), onClick: () => setMode({ kind: 'rename', org: row }),
+      }] : []),
+      ...(row.state === 'active' && (me.system_admin || row.parent_id === organization) ? [{
+        id: 'archive', icon: <ArchiveOutlined />, label: t('organizations.actions.archive'), onClick: () => setMode({ kind: 'archive', org: row }),
+      }] : []),
+    ]),
   ], [me.system_admin, organization, label, t]);
 
   const memberColumns = useMemo<GridColDef<Member>[]>(() => [
@@ -102,23 +105,19 @@ export default function Organizations() {
     { field: 'id', headerName: t('fields.accountId'), minWidth: 260 },
     ...(selectedScope === EMPTY_ID ? [] : [{ field: 'membership_id', headerName: t('fields.membershipId'), minWidth: 260 }]),
     { field: 'state', headerName: t('fields.state'), minWidth: 100, renderCell: ({ row }) => <Chip size="small" label={label(row.frozen ? 'frozen' : row.state)} /> },
-    {
-      field: 'actions', type: 'actions', headerName: t('fields.actions'),
-      getActions: ({ row }) => {
-        if (row.id === me.id) return [];
-        const action = (kind: MemberMode, icon: React.ReactElement) => (
-          <GridActionsCellItem key={kind} icon={icon} label={t(modeTitleKeys[kind])}
-            onClick={() => setMode({ kind, member: row })} showInMenu />
-        );
-        return [
-          ...(row.state === 'pending' ? [action('activate', <KeyOutlined />)] : [
-            action('reset', <KeyOutlined />), action('change', <EditOutlined />), action('status', <EditOutlined />),
-          ]),
-          ...(selectedScope !== EMPTY_ID ? [action('removeMember', <PersonRemoveOutlined />)] : []),
-          ...(!me.system_admin && children.length ? [action('assign', <GroupOutlined />)] : []),
-        ];
-      },
-    },
+    recordActions<Member>(t('fields.actions'), (row) => {
+      if (row.id === me.id) return [];
+      const action = (kind: MemberMode, icon: React.ReactElement) => ({
+        id: kind, icon, label: t(modeTitleKeys[kind]), onClick: () => setMode({ kind, member: row }),
+      });
+      return [
+        ...(row.state === 'pending' ? [action('activate', <KeyOutlined />)] : [
+          action('reset', <KeyOutlined />), action('change', <EditOutlined />), action('status', <EditOutlined />),
+        ]),
+        ...(selectedScope !== EMPTY_ID ? [action('removeMember', <PersonRemoveOutlined />)] : []),
+        ...(!me.system_admin && children.length ? [action('assign', <GroupOutlined />)] : []),
+      ];
+    }),
   ], [me.id, me.system_admin, selectedScope, children.length, label, t]);
 
   const dutyColumns = useMemo<GridColDef<Member>[]>(() => [
@@ -158,6 +157,18 @@ export default function Organizations() {
         {tab === 'members' && (
           <>
             {scopeName && <Typography component="h2" variant="h6">{scopeName}</Typography>}
+            <Box key={selectedScope} component="form" onSubmit={(event) => {
+              event.preventDefault();
+              setSearch(String(new FormData(event.currentTarget).get('q') ?? '').trim());
+              setCursors(['']);
+            }} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 1 }}>
+              <Field label={t('organizations.memberSearch')} name="q" slotProps={{ htmlInput: { maxLength: 160 } }} />
+              <Button type="submit" variant="outlined">{t('audit.search')}</Button>
+              <Button disabled={csv.busy} onClick={() => void csv.download(
+                (cursor) => scoped('accounts/export', selectedScope, { cursor, q: search }), 'openauth-members.csv',
+              )}>{t(csv.busy ? 'audit.exporting' : 'audit.export')}</Button>
+            </Box>
+            {csv.error !== undefined && <Failure error={csv.error} />}
             <Stack direction="row" spacing={1}>
               <Button variant="contained" startIcon={<PersonAddOutlined />} onClick={() => setMode({ kind: 'createAccount' })}>{t('organizations.actions.createAccount')}</Button>
               {selectedScope !== EMPTY_ID && <Button variant="outlined" onClick={() => setMode({ kind: 'addMember' })}>{t('organizations.actions.addMember')}</Button>}

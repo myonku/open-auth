@@ -19,7 +19,7 @@ func (g routes) registerSession(register registerRoute, s config.Settings) {
 			returnPath = "/account"
 		}
 		switch returnPath {
-		case "/account", "/organizations", "/approvals", "/applications":
+		case "/account", "/organizations", "/approvals", "/applications", "/audit":
 		default:
 			httpx.Error(w, http.StatusBadRequest, "INVALID_RETURN_PATH")
 			return

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Box from '@mui/material/Box';
+import Avatar from '@mui/material/Avatar';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
@@ -7,6 +8,7 @@ import Link from '@mui/material/Link';
 import Typography from '@mui/material/Typography';
 import VpnKeyRounded from '@mui/icons-material/VpnKeyRounded';
 import PersonAddRounded from '@mui/icons-material/PersonAddRounded';
+import AppsRounded from '@mui/icons-material/AppsRounded';
 import { useTranslation } from 'react-i18next';
 import AuthLayout from '../../layouts/AuthLayout';
 import Field, { PasswordField } from '../../components/forms/Field';
@@ -36,6 +38,7 @@ export default function SignIn() {
   const [username] = useState(storedUsername);
   const [remember, setRemember] = useState(Boolean(username));
   const failed = pageMeta('login-failed') === 'true';
+  const logo = pageMeta('login-logo');
 
   return (
     <AuthLayout title={t('common:actions.signIn')} footer={
@@ -45,6 +48,7 @@ export default function SignIn() {
         <Typography sx={{ textAlign: 'center' }}><Link href="/">{t('common:actions.backToOverview')}</Link></Typography>
       </>
     }>
+      {logo && <Avatar src={logo} sx={{ width: 56, height: 56 }}><AppsRounded /></Avatar>}
       <Box
         component="form"
         method="post"

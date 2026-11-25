@@ -114,3 +114,27 @@ func (s *Service) CheckPlatform(ctx context.Context, tx *sql.Tx, id, audience, r
 func (s *Service) InitializeSigning(ctx context.Context, tx *sql.Tx) error {
 	return s.signing.Initialize(ctx, tx)
 }
+
+// ConfigureApplicationClient updates only the client owned by the locked registration.
+func (s *Service) ConfigureApplicationClient(ctx context.Context, tx *sql.Tx, registration uuid.UUID, enabled bool, redirect *string) error {
+	if redirect == nil {
+		_, err := tx.ExecContext(ctx, "UPDATE oidc_client SET enabled=? WHERE registration_id=?", enabled, registration[:])
+		return err
+	}
+	if !validCallback(*redirect) {
+		return ErrInput
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE oidc_client SET config_version=config_version+IF(redirect_uri=?,0,1),redirect_uri=?,enabled=?
+		WHERE registration_id=?`, *redirect, *redirect, enabled, registration[:])
+	return err
+}
+
+func (s *Service) ReissueApplicationClientSecret(ctx context.Context, tx *sql.Tx, registration uuid.UUID, raw string) error {
+	if len(raw) < 32 || registration == uuid.Nil {
+		return ErrInput
+	}
+	fp := s.keys.Make("oidc-client", raw)
+	_, err := tx.ExecContext(ctx, `UPDATE oidc_client SET secret_version=secret_version+1,fingerprint_version=?,secret_digest=?
+		WHERE registration_id=?`, fp.Version, fp.Digest[:], registration[:])
+	return err
+}

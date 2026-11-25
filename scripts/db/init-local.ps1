@@ -8,7 +8,7 @@ Import-Module (Join-Path $root 'scripts/dev/environment.psm1')
 $EnvFile = Get-DevelopmentEnvPath $EnvFile
 $compose = Get-DevelopmentComposeArgs $EnvFile
 $schema = Join-Path $root 'schemas/mysql'
-$expectedVersion = '3'
+$expectedVersion = '5'
 
 Invoke-WithDevelopmentEnvironment $EnvFile {
     param($settings)
@@ -41,4 +41,22 @@ Invoke-WithDevelopmentEnvironment $EnvFile {
         throw "The local database requires baseline $expectedVersion. See schemas/README.md for upgrades."
     }
     Write-Output "Database $database is ready at baseline $version."
+
+    $datasetId = 'SELECT BIN_TO_UUID(dataset_id) FROM avatar_storage_owner WHERE singleton=1;' | & docker @compose @exec
+    if ($LASTEXITCODE -ne 0 -or $datasetId -cnotmatch '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$') {
+        throw 'The local database has no valid avatar dataset identity.'
+    }
+    $mongo = 'exec mongosh --quiet --username "$MONGO_INITDB_ROOT_USERNAME" --password "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin "$@"'
+    $mongoDatabase = $settings['OPEN_AUTH_MONGO_DATABASE']
+    $collection = Get-Content -LiteralPath (Join-Path $root 'schemas/mongo/001_avatar.js') -Raw -Encoding utf8
+    $pair = Get-Content -LiteralPath (Join-Path $root 'schemas/mongo/002_avatar_storage_owner.js') -Raw -Encoding utf8
+    @"
+const avatarDatasetId = '$datasetId';
+if (db.getCollectionInfos({ name: 'avatar_blob' }).length === 0) {
+$collection
+}
+$pair
+"@ | & docker @compose exec -T mongo sh -c $mongo mongosh $mongoDatabase --file /dev/stdin
+    if ($LASTEXITCODE -ne 0) { throw 'Could not prepare the paired local avatar database.' }
+    Write-Output "Avatar database $mongoDatabase is paired with $database."
 }

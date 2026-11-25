@@ -20,6 +20,8 @@ type Store struct{ DB *sql.DB }
 
 var idemPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{8,128}$`)
 
+func ValidKey(key string) bool { return idemPattern.MatchString(key) }
+
 type Result struct {
 	ID                uuid.UUID `json:"id"`
 	State             string    `json:"state,omitempty"`
@@ -29,11 +31,69 @@ type Result struct {
 	AppCredential     string    `json:"application_credential,omitempty"`
 	Operation         uuid.UUID `json:"operation_id"`
 	SecretUnavailable bool      `json:"secret_unavailable,omitempty"`
+	Version           string    `json:"version,omitempty"`
+	Branding          *Branding `json:"branding,omitempty"`
+}
+
+type Branding struct {
+	Name    string `json:"name"`
+	HasLogo bool   `json:"has_logo"`
+	Version uint64 `json:"branding_version,string"`
+}
+
+func (result Result) receipt() Result {
+	result.SecretUnavailable = result.Action != "" || result.OIDCSecret != "" || result.AppCredential != ""
+	result.Action, result.OIDCSecret, result.AppCredential = "", "", ""
+	return result
+}
+
+// RecordSystem persists a terminal background operation in its business transaction.
+func RecordSystem(ctx context.Context, tx *sql.Tx, name string, result Result) error {
+	safe, err := json.Marshal(result.receipt())
+	if err != nil {
+		return err
+	}
+	hash := sha256.Sum256(result.ID[:])
+	_, err = tx.ExecContext(ctx, `INSERT INTO operation_receipt
+		(actor_scope,operation_name,idem_key,request_hash,operation_id,result_ref,result_code,safe_result,created_at)
+		VALUES ('system:scheduled',?,?,?,?,?,'OK',?,UTC_TIMESTAMP(6))`,
+		name, result.Operation.String(), hash[:], result.Operation[:], result.ID.String(), safe)
+	return err
 }
 
 type change func(context.Context, *sql.Tx, uuid.UUID) (Result, error)
 
+// HasReceipt lets external I/O skip work already committed by RunChecked.
+func (p *Store) HasReceipt(ctx context.Context, scope, name, key string, input any) (bool, error) {
+	if !idemPattern.MatchString(key) {
+		return false, engine.ErrInput
+	}
+	data, err := json.Marshal(input)
+	if err != nil {
+		return false, err
+	}
+	hash := sha256.Sum256(data)
+	var prior []byte
+	err = p.DB.QueryRowContext(ctx, `SELECT request_hash FROM operation_receipt WHERE actor_scope=? AND operation_name=? AND idem_key=?`,
+		scope, name, key).Scan(&prior)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if string(prior) != string(hash[:]) {
+		return false, authenticator.ErrIdempotency
+	}
+	return true, nil
+}
+
 func (p *Store) Run(ctx context.Context, scope, name, key string, input any, run change) (Result, error) {
+	return p.RunChecked(ctx, scope, name, key, input, nil, run)
+}
+
+// RunChecked revalidates the caller while the receipt transaction is open, including on replay.
+func (p *Store) RunChecked(ctx context.Context, scope, name, key string, input any, check func(context.Context, *sql.Tx) error, run change) (Result, error) {
 	var result Result
 	if !idemPattern.MatchString(key) {
 		return result, engine.ErrInput
@@ -60,8 +120,13 @@ func (p *Store) Run(ctx context.Context, scope, name, key string, input any, run
 		scope, name, key).Scan(&storedID, &storedHash, &safe); err != nil {
 		return result, err
 	}
+	if check != nil {
+		if err := check(ctx, tx); err != nil {
+			return result, err
+		}
+	}
 	if string(storedHash) != string(hash[:]) {
-		return result, authenticator.ErrConflict
+		return result, errors.Join(authenticator.ErrIdempotency, authenticator.ErrConflict)
 	}
 	if storedID != id {
 		if err := json.Unmarshal(safe, &result); err != nil {
@@ -84,10 +149,7 @@ func (p *Store) Run(ctx context.Context, scope, name, key string, input any, run
 		return Result{}, DomainError(err)
 	}
 	result.Operation = id
-	receipt := result
-	receipt.SecretUnavailable = result.Action != "" || result.OIDCSecret != "" || result.AppCredential != ""
-	receipt.Action, receipt.OIDCSecret, receipt.AppCredential = "", "", ""
-	safe, err = json.Marshal(receipt)
+	safe, err = json.Marshal(result.receipt())
 	if err != nil {
 		return Result{}, err
 	}
@@ -107,7 +169,8 @@ func (p *Store) auditDenial(ctx context.Context, a uuid.UUID, name string) error
 		return err
 	}
 	defer tx.Rollback()
-	if err := dbx.Audit(ctx, tx, a, uuid.Nil, name, "denied", "ACCESS_DENIED"); err != nil {
+	dbx.RequestAudit(ctx).Actor = a
+	if err := dbx.Audit(ctx, tx, uuid.Nil, uuid.Nil, name, "denied", "ACCESS_DENIED"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -124,23 +187,12 @@ func DomainError(err error) error {
 	return err
 }
 
-func (p *Store) Lookup(ctx context.Context, actor uuid.UUID, id uuid.UUID) (Result, error) {
-	var result Result
-	var safe []byte
-	err := p.DB.QueryRowContext(ctx, `SELECT safe_result FROM operation_receipt WHERE actor_scope=? AND operation_id=?`, actor.String(), id[:]).Scan(&safe)
-	if err != nil {
-		return result, DomainError(err)
-	}
-	err = json.Unmarshal(safe, &result)
-	return result, err
-}
-
-func (p *Store) LookupByKey(ctx context.Context, actor uuid.UUID, key string) (Result, error) {
+func LookupByKey(ctx context.Context, tx *sql.Tx, actor uuid.UUID, key string) (Result, error) {
 	var result Result
 	if !idemPattern.MatchString(key) {
 		return result, engine.ErrInput
 	}
-	rows, err := p.DB.QueryContext(ctx, "SELECT safe_result FROM operation_receipt WHERE actor_scope=? AND idem_key=? LIMIT 2", actor.String(), key)
+	rows, err := tx.QueryContext(ctx, "SELECT safe_result FROM operation_receipt WHERE actor_scope=? AND idem_key=? LIMIT 2", actor.String(), key)
 	if err != nil {
 		return result, err
 	}

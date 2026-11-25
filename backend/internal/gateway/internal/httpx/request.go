@@ -53,6 +53,7 @@ func ValidForm(form url.Values, allowed ...string) bool {
 }
 
 func Error(w http.ResponseWriter, status int, code string) {
+	AuditCode(w, code)
 	JSON(w, status, map[string]any{"error": map[string]any{"code": code, "message": http.StatusText(status),
 		"retryable": status == http.StatusServiceUnavailable}, "request_id": w.Header().Get("X-Request-ID")})
 }
@@ -60,6 +61,7 @@ func Error(w http.ResponseWriter, status int, code string) {
 func JSON(w http.ResponseWriter, status int, value any) {
 	data, err := json.Marshal(value)
 	if err != nil {
+		AuditCode(w, "DEPENDENCY_UNAVAILABLE")
 		http.Error(w, "response unavailable", http.StatusServiceUnavailable)
 		return
 	}

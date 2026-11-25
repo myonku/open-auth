@@ -11,7 +11,7 @@ import MenuOpenIcon from '@mui/icons-material/MenuOpen';
 import VerifiedUserRounded from '@mui/icons-material/VerifiedUserRounded';
 import Stack from '@mui/material/Stack';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useInRouterContext } from 'react-router';
 import LanguageMenu from '../components/common/LanguageMenu';
 import { BRAND_NAME } from '../config/brand';
 import ColorModeIconDropdown from '../theme/ColorModeIconDropdown';
@@ -43,6 +43,7 @@ interface AppHeaderProps {
 export default function AppHeader({ menu, actions }: AppHeaderProps) {
   const theme = useTheme();
   const { t } = useTranslation('navigation');
+  const inRouter = useInRouterContext();
 
   const menuLabel = t(menu?.expanded ? 'collapse' : 'expand');
   const brand = (
@@ -87,7 +88,7 @@ export default function AppHeader({ menu, actions }: AppHeaderProps) {
                 </Tooltip>
               </Box>
             )}
-            {menu
+            {inRouter
               ? <Link to="/" style={{ textDecoration: 'none' }}>{brand}</Link>
               : <a href="/" style={{ textDecoration: 'none' }}>{brand}</a>}
           </Stack>

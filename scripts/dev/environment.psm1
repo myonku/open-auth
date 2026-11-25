@@ -103,6 +103,16 @@ function Invoke-WithDevelopmentEnvironment {
     if ($database -cnotmatch '^[a-z][a-z0-9_]{0,62}$' -or $database -in 'mysql', 'sys', 'information_schema', 'performance_schema') {
         throw 'OPEN_AUTH_DEV_DATABASE must name a local application database.'
     }
+    if (!$settings['OPEN_AUTH_MONGO_DATABASE']) {
+        $settings['OPEN_AUTH_MONGO_DATABASE'] = if ($database -ceq 'open_auth_development') { 'open_auth' } else { $database }
+    }
+    $mongoDatabase = $settings['OPEN_AUTH_MONGO_DATABASE']
+    if ($mongoDatabase -cnotmatch '^[a-z0-9_-]{1,63}$' -or $mongoDatabase -in 'admin', 'local', 'config') {
+        throw 'OPEN_AUTH_MONGO_DATABASE must name a local avatar database.'
+    }
+    if ($database -cne 'open_auth_development' -and $mongoDatabase -ceq 'open_auth') {
+        throw 'Use an isolated MongoDB database for a non-default local MySQL database.'
+    }
     if (!$settings['OPEN_AUTH_MYSQL_DSN']) {
         $settings['OPEN_AUTH_MYSQL_DSN'] = "root:$($settings['OPEN_AUTH_DEV_MYSQL_ROOT_PASSWORD'])@tcp(127.0.0.1:$($settings['OPEN_AUTH_MYSQL_PORT']))/$database"
     }

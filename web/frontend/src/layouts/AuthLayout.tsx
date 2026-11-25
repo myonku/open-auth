@@ -3,20 +3,24 @@ import Box from '@mui/material/Box';
 import Divider from '@mui/material/Divider';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
+import { useSessionState } from '../router/session';
+import AccountMenu from './AccountMenu';
 import AppHeader from './AppHeader';
 import { AuthContainer, SignInCard, SignUpCard } from './authTemplate';
 
-export default function AuthLayout({ title, signUp, children, footer }: {
+export default function AuthLayout({ title, signUp, showAccountMenu = true, children, footer }: {
   title: string;
   signUp?: boolean;
+  showAccountMenu?: boolean;
   children: ReactNode;
   footer?: ReactNode;
 }) {
   const { t } = useTranslation('auth');
+  const session = useSessionState();
   const Card = signUp ? SignUpCard : SignInCard;
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100dvh', overflow: 'hidden' }}>
-      <AppHeader />
+      <AppHeader actions={showAccountMenu && session.status === 'authenticated' && <AccountMenu />} />
       <Box component="main" sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         <AuthContainer>
           <Card variant="outlined">

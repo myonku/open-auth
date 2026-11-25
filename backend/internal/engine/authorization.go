@@ -24,6 +24,7 @@ type AuthorizationRequest struct {
 
 type AuthorizationResult struct {
 	Redirect, Interaction, Session string
+	Registration                   uuid.UUID
 }
 
 var (
@@ -85,7 +86,31 @@ func (s *Service) StartAuthorization(ctx context.Context, raw AuthorizationReque
 	if raw.Prompt == "none" {
 		return AuthorizationResult{Redirect: callback(i, "error", ErrLogin.Error())}, nil
 	}
-	return AuthorizationResult{Interaction: secret}, nil
+	return AuthorizationResult{Interaction: secret, Registration: c.registration}, nil
+}
+
+// InteractionRegistration resolves only a live browser interaction issued by
+// this engine for the still-configured client and exact callback.
+func (s *Service) InteractionRegistration(ctx context.Context, tx *sql.Tx, raw string) (uuid.UUID, error) {
+	if len(raw) != 43 {
+		return uuid.Nil, ErrGrant
+	}
+	i, err := s.findInteraction(ctx, tx, raw, time.Now())
+	if err != nil {
+		return uuid.Nil, err
+	}
+	c, err := scanClient(tx.QueryRowContext(ctx, clientQuery, i.client))
+	if err != nil {
+		return uuid.Nil, err
+	}
+	var generation uint64
+	if err := tx.QueryRowContext(ctx, "SELECT generation FROM recovery_state WHERE singleton=1").Scan(&generation); err != nil {
+		return uuid.Nil, err
+	}
+	if generation != i.generation || c.version != i.version || c.redirect != i.redirect || !validCallback(c.redirect) {
+		return uuid.Nil, ErrGrant
+	}
+	return c.registration, nil
 }
 
 func (s *Service) Login(ctx context.Context, interactionSecret, name, rawPassword, ip string) (AuthorizationResult, error) {

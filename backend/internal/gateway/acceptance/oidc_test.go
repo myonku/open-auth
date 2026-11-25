@@ -203,10 +203,13 @@ func TestOIDCAndApplicationAdmission(t *testing.T) {
 	if status, _ := admit(appB.AppCredential, bt.AccessToken); status != 200 {
 		t.Fatalf("app B admit failed, status %d", status)
 	}
-	for _, input := range []struct{ credential, access string }{
-		{appB.AppCredential, at.AccessToken}, {appA.AppCredential, at.Extra("id_token").(string)}, {appA.AppCredential, ""},
+	for _, input := range []struct {
+		credential, access string
+		status             int
+	}{
+		{appB.AppCredential, at.AccessToken, 403}, {appA.AppCredential, at.Extra("id_token").(string), 401}, {appA.AppCredential, "", 401},
 	} {
-		if status, _ := admit(input.credential, input.access); status != 403 {
+		if status, _ := admit(input.credential, input.access); status != input.status {
 			t.Fatalf("wrong audience, ID token, or credential-only request returned %d", status)
 		}
 	}
@@ -286,7 +289,7 @@ func TestOIDCAndApplicationAdmission(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.SetBasicAuth(url.QueryEscape(a.ClientID), url.QueryEscape(a.ClientSecret))
 		lost := &lostResponse{header: make(http.Header)}
-		server.routes.Load().ServeHTTP(lost, req)
+		(*server.routes.Load()).ServeHTTP(lost, req)
 		if lost.status != 200 || count(t, db, "SELECT COUNT(*) FROM issued_binding") != before+1 {
 			t.Fatal("response loss did not preserve the binding commit")
 		}
@@ -309,7 +312,7 @@ func TestOIDCAndApplicationAdmission(t *testing.T) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.SetBasicAuth(url.QueryEscape(a.ClientID), url.QueryEscape(a.ClientSecret))
 		recorder := httptest.NewRecorder()
-		server.routes.Load().ServeHTTP(recorder, req)
+		(*server.routes.Load()).ServeHTTP(recorder, req)
 		if recorder.Code != 503 || strings.Contains(recorder.Body.String(), "access_token") ||
 			count(t, db, "SELECT COUNT(*) FROM issued_binding") != beforeBindings ||
 			count(t, db, "SELECT COUNT(*) FROM token_issuance") != beforeIssuances+1 {
@@ -487,10 +490,10 @@ func (w *lostResponse) Header() http.Header     { return w.header }
 func (w *lostResponse) WriteHeader(status int)  { w.status = status }
 func (*lostResponse) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
-func count(t *testing.T, db *sql.DB, query string) int {
+func count(t *testing.T, db *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var n int
-	if err := db.QueryRow(query).Scan(&n); err != nil {
+	if err := db.QueryRow(query, args...).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n

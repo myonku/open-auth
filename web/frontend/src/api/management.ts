@@ -9,11 +9,35 @@ export interface Approval {
   id: string; kind: string; state: string; organization: string; applicant: string; reason: string;
   version: string; side: string; step_org_id: string; can_accept: boolean; can_withdraw: boolean;
 }
-export interface Application { id: string; base_id: string; name: string; app_key: string; state: string; client_id: string; audience: string }
+export interface Application {
+  id: string; base_id: string; name: string; app_key: string; state: string; client_id: string; audience: string;
+  version: string; has_logo: boolean; branding_version: string; redirect_uri?: string; ttl_seconds?: number;
+  sync_display_name: boolean; credential_version: string; oidc_secret_version: string;
+}
 export interface Source { id: string; upstream_id: string; registration_id: string; organization: string; organization_id: string; kind: string; active: boolean }
 export interface Result {
   id: string; state: string; operation_id?: string; secret_unavailable?: boolean; login_name?: string;
   action_code?: string; client_secret?: string; application_credential?: string;
+  delivery?: {
+    committed_events: number; materialized_events: number; delivered_events: number; acked_events: number;
+    reconciled_events: number; unconfirmed_closed_events: number;
+    mail?: { id: string; state: string; attempts: number; last_error_code?: string }[];
+    pending_event_tasks?: string[];
+  };
+}
+
+export interface Profile { display_name: string; phone: string | null; has_avatar: boolean; version: string }
+export interface Delivery {
+  state: string; credential_expires_at?: string; close_at?: string; stream_epoch: string;
+  committed_seq: string; materialized_seq: string; delivered_seq: string; acked_seq: string;
+  event_acked_seq: string; reconciled_seq: string;
+  needs_reconcile: boolean; oldest_pending_at?: string; unconfirmed_closure: boolean;
+  instances: { instance_name: string; last_heartbeat: string; credential_version: string; connected: boolean }[];
+}
+export interface AuditEntry {
+  id: string; occurred_at: string; actor_id?: string; subject_id?: string; scope_org_id?: string;
+  registration_id?: string; action: string; outcome: 'success' | 'denied' | 'error'; result_code: string;
+  operation_id?: string; request_id?: string;
 }
 
 export function scoped(resource: string, organization: string, extra?: Record<string, string>) {

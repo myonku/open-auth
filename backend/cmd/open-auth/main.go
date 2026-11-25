@@ -13,7 +13,9 @@ import (
 
 	"open-auth/internal/authenticator/access"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/delivery"
 	"open-auth/internal/authenticator/platform"
+	"open-auth/internal/authenticator/profile"
 	"open-auth/internal/config"
 	"open-auth/internal/config/secret"
 	"open-auth/internal/engine"
@@ -77,7 +79,8 @@ func run(settings config.Settings, command, frontendDir string) error {
 		return errors.New("OPEN_AUTH_PLATFORM_SECRET is required")
 	}
 	defer clear(clientSecret)
-	p := platform.New(deps.db, e, deps.fingerprints, deps.payload, settings, string(clientSecret))
+	avatars := profile.NewAvatars(deps.avatarDB)
+	p := platform.New(deps.db, e, deps.fingerprints, deps.payload, settings, string(clientSecret), avatars)
 	var pages *webui.Pages
 	if command == "serve" {
 		pages, err = webui.Open(frontendDir)
@@ -117,6 +120,18 @@ func serve(settings config.Settings, deps *dependencies, gate *access.Gate, page
 	mailDone := make(chan struct{})
 	go func() { defer close(mailDone); deps.deliver(ctx, deps.platform.Credentials, settings.SMTP.Sender) }()
 	defer func() { stop(); <-mailDone }()
+	eventDone := make(chan struct{})
+	go func() {
+		defer close(eventDone)
+		delivery.Worker{DB: deps.db}.Run(ctx, deps.platform.Applications.CloseDue)
+	}()
+	defer func() { stop(); <-eventDone }()
+	avatarDone := make(chan struct{})
+	go func() {
+		defer close(avatarDone)
+		deps.reapAvatars(ctx)
+	}()
+	defer func() { stop(); <-avatarDone }()
 
 	handler := gateway.Handler(settings, deps.oidc, gate, deps.platform, pages, requestBudget, func(requestCtx context.Context) bool {
 		return ctx.Err() == nil && deps.ready(requestCtx) == nil && ctx.Err() == nil

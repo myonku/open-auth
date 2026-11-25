@@ -31,15 +31,15 @@ func (f *Pages) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	for _, path := range []string{
 		"/{$}", "/onboarding", "/onboarding/guide", "/onboarding/protocol",
-		"/account", "/organizations", "/approvals", "/applications", "/register",
+		"/account", "/organizations", "/approvals", "/applications", "/audit", "/register",
 		"/credentials/action", "/credentials/recovery", "/credentials/password", "/credentials/email", "/credentials/email-confirm",
 	} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { f.render(w, nil, http.StatusOK) })
 	}
 }
 
-func (f *Pages) Login(w http.ResponseWriter, action, interaction string, failed bool, status int) {
-	data := map[string]string{"login-action": action, "login-interaction": interaction, "login-failed": strconv.FormatBool(failed)}
+func (f *Pages) Login(w http.ResponseWriter, action, interaction, logo string, failed bool, status int) {
+	data := map[string]string{"login-action": action, "login-interaction": interaction, "login-logo": logo, "login-failed": strconv.FormatBool(failed)}
 	f.render(w, data, status)
 }
 

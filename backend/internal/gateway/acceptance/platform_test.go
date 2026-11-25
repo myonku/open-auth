@@ -3,7 +3,9 @@ package acceptance_test
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -148,6 +150,26 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 	redeem(workerAction.Action, workerPass, "", 200)
 	workerBrowser := newBrowser(t)
 	loginBrowser(t, workerBrowser, origin, worker.Login, workerPass, nil)
+	var scopedMembers platform.MembersPage
+	needle := url.QueryEscape(worker.Login)
+	requestJSON(t, baseAdmin, origin, "GET", "/v1/management/accounts?acting_org_id="+base.String()+"&q="+needle, "", nil, &scopedMembers, 200)
+	if len(scopedMembers.Data) != 0 {
+		t.Fatal("base duty exposed a descendant's direct member")
+	}
+	requestJSON(t, baseAdmin, origin, "GET", "/v1/management/accounts/export?acting_org_id="+group.String(), "", nil, nil, 403)
+	summary := resourceRequest(t, baseAdmin, origin, "GET", "/v1/management/accounts/export?acting_org_id="+base.String()+"&q="+needle, "", "", "", "", nil)
+	data, err := io.ReadAll(summary.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, summary, 200)
+	if strings.Contains(string(data), worker.Login) {
+		t.Fatal("member summary exceeded the direct-member scope")
+	}
+	requestJSON(t, admin, origin, "GET", "/v1/management/accounts?q="+needle, "", nil, &scopedMembers, 200)
+	if len(scopedMembers.Data) != 1 || scopedMembers.Data[0].ID != worker.ID {
+		t.Fatal("system directory did not find the account")
+	}
 
 	registerApp := func(key string) operation.Result {
 		var out operation.Result
@@ -222,7 +244,7 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 	requestAdmission(t, origin, "/v1/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": stillAllowed.Reference}, nil, 403)
 	grant(baseAdmin, base, department, root.ID, "distribution")
 	requestAdmission(t, origin, "/v1/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": stillAllowed.Reference}, nil, 403)
-	if count(t, db, "SELECT COUNT(*) FROM outbox_event WHERE JSON_UNQUOTE(JSON_EXTRACT(safe_payload,'$.revocation_mode'))='immediate'") != 1 {
+	if count(t, db, "SELECT COUNT(*) FROM outbox_event WHERE event_type='access_revoked'") != 1 {
 		t.Fatal("immediate revocation did not persist exactly one change for the known app subject")
 	}
 

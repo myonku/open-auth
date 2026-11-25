@@ -43,16 +43,24 @@ type DeliveryMail struct {
 	valid                    bool
 }
 
+const currentMail = `CASE m.kind WHEN 'verify_address' THEN c.live_slot=1 AND c.expires_at>UTC_TIMESTAMP(6)
+	WHEN 'credential_action' THEN a.live_slot=1 AND a.expires_at>UTC_TIMESTAMP(6)
+	ELSE TRUE END AND (m.kind='address_changed' OR m.account_id IS NULL OR m.expected_email_version=u.email_version)`
+
+const mailSources = `mail_delivery m LEFT JOIN credential_action a ON a.id=m.action_id LEFT JOIN email_challenge c ON c.id=m.challenge_id
+	LEFT JOIN account u ON u.id=m.account_id`
+
+func (p *Service) RetryMail(ctx context.Context, tx *sql.Tx, id uuid.UUID) (sql.Result, error) {
+	return tx.ExecContext(ctx, `UPDATE `+mailSources+` SET m.next_attempt_at=GREATEST(m.created_at,UTC_TIMESTAMP(6))
+		WHERE m.id=? AND m.state='pending' AND (`+currentMail+`)`, id[:])
+}
+
 func (p *Service) PendingMail(ctx context.Context) (DeliveryMail, error) {
 	var m DeliveryMail
 	var kind, purpose string
 	var sealed []byte
-	err := p.db.QueryRowContext(ctx, `SELECT m.id,m.kind,m.recipient,m.secret_envelope,COALESCE(c.purpose,a.purpose,''),
-		CASE m.kind WHEN 'verify_address' THEN c.live_slot=1 AND c.expires_at>UTC_TIMESTAMP(6)
-		WHEN 'credential_action' THEN a.live_slot=1 AND a.expires_at>UTC_TIMESTAMP(6)
-		ELSE TRUE END AND (m.kind='address_changed' OR m.account_id IS NULL OR m.expected_email_version=u.email_version)
-		FROM mail_delivery m LEFT JOIN credential_action a ON a.id=m.action_id LEFT JOIN email_challenge c ON c.id=m.challenge_id
-		LEFT JOIN account u ON u.id=m.account_id WHERE m.state='pending' AND m.next_attempt_at<=UTC_TIMESTAMP(6)
+	err := p.db.QueryRowContext(ctx, `SELECT m.id,m.kind,m.recipient,m.secret_envelope,COALESCE(c.purpose,a.purpose,''),`+
+		currentMail+` FROM `+mailSources+` WHERE m.state='pending' AND m.next_attempt_at<=UTC_TIMESTAMP(6)
 		ORDER BY m.next_attempt_at,m.id LIMIT 1`).Scan(&m.ID, &kind, &m.Recipient, &sealed, &purpose, &m.valid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, nil

@@ -25,6 +25,8 @@ type NewAccount struct {
 }
 
 func (p *Service) CreateAccount(ctx context.Context, a session.Actor, key string, in NewAccount) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ActingOrg, audit.ScopeOrg = in.Org, in.Org
 	in.DisplayName = strings.TrimSpace(in.DisplayName)
 	if !operation.ValidReason(in.Reason) || (in.Org == uuid.Nil && !a.System) || in.DisplayName == "" || len([]rune(in.DisplayName)) > 160 {
 		return operation.Result{}, engine.ErrInput
@@ -106,6 +108,8 @@ type AccountStatus struct {
 }
 
 func (p *Service) ChangeStatus(ctx context.Context, a session.Actor, id uuid.UUID, key string, in AccountStatus) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ActingOrg, audit.ScopeOrg, audit.Subject = in.Org, in.Org, id
 	if !operation.ValidReason(in.Reason) || in.Version == 0 || (in.State != "active" && in.State != "disabled") {
 		return operation.Result{}, engine.ErrInput
 	}
