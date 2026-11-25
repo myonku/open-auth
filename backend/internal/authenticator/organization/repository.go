@@ -89,7 +89,7 @@ func RequireDuty(ctx context.Context, tx *sql.Tx, a session.Actor, org uuid.UUID
 func ActiveCandidate(ctx context.Context, tx *sql.Tx, id, base uuid.UUID, allowUnset bool) error {
 	var owner uuid.UUID
 	var eligible bool
-	err := tx.QueryRowContext(ctx, `SELECT home_base_id,state='active' AND NOT frozen AND
+	err := tx.QueryRowContext(ctx, `SELECT home_base_id,kind='standard' AND state='active' AND NOT frozen AND
 		NOT EXISTS(SELECT 1 FROM system_admin WHERE account_id=a.id) FROM account a WHERE id=?`, id[:]).Scan(&owner, &eligible)
 	if err != nil {
 		return operation.DomainError(err)
@@ -102,7 +102,7 @@ func ActiveCandidate(ctx context.Context, tx *sql.Tx, id, base uuid.UUID, allowU
 
 func BootstrapCandidate(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
 	var ok bool
-	err := tx.QueryRowContext(ctx, `SELECT home_base_id IS NULL AND state IN ('pending','active') AND NOT frozen
+	err := tx.QueryRowContext(ctx, `SELECT kind='standard' AND home_base_id IS NULL AND state IN ('pending','active') AND NOT frozen
 		AND NOT EXISTS (SELECT 1 FROM system_admin WHERE account_id=a.id) FROM account a WHERE id=?`, id[:]).Scan(&ok)
 	if err != nil {
 		return operation.DomainError(err)

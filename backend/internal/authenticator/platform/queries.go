@@ -88,6 +88,7 @@ func (p *Service) Organizations(ctx context.Context, a session.Actor, acting uui
 type Member struct {
 	Person
 	Membership uuid.UUID `json:"membership_id"`
+	Kind       string    `json:"kind,omitempty"`
 }
 
 type RequestView struct {

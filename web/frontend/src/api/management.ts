@@ -4,7 +4,10 @@ export interface Relation { id: string; organization_id: string; name: string }
 export interface Person { id: string; display_name: string; login_name: string; state: string; frozen: boolean; version: string }
 export interface Me extends Person { email: string; phone: string; system_admin: boolean; base_id: string; duties: Relation[]; memberships: Relation[] }
 export interface Organization { id: string; parent_id: string; name: string; kind: string; state: string; version: string }
-export interface Member extends Person { membership_id: string }
+export type AccountKind = 'standard' | 'cross_base';
+export interface Member extends Person { membership_id: string; kind?: AccountKind }
+export interface RosterMember { id: string; display_name: string; email: string; state: string }
+export interface RosterPage { data: RosterMember[]; next_cursor?: string }
 export interface Approval {
   id: string; kind: string; state: string; organization: string; applicant: string; reason: string;
   version: string; side: string; step_org_id: string; can_accept: boolean; can_withdraw: boolean;

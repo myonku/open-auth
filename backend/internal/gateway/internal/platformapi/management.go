@@ -22,6 +22,15 @@ func (g routes) registerManagement(register registerRoute) {
 	register("GET "+api+"/management/me", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		respond(w, p.Me, r.Context(), a)
 	}))
+	register("GET "+api+"/management/me/organizations/{id}/members", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		org, err := uuid.Parse(r.PathValue("id"))
+		if err != nil {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
+		}
+		page, err := p.Roster(r.Context(), a, org, r.URL.Query().Get("cursor"))
+		reply(w, page, err, http.StatusOK)
+	}))
 	register("GET "+api+"/management/directory", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		respond(w, p.BaseDirectory, r.Context(), a)
 	}))
@@ -139,6 +148,7 @@ func (g routes) registerManagement(register registerRoute) {
 	register("POST "+api+"/management/organizations/{id}", writePlatformID(g, p.ChangeOrganization))
 	register("POST "+api+"/management/requests/{id}/decisions", writePlatformID(g, p.Decide))
 	register("POST "+api+"/management/accounts/{id}/status", writePlatformID(g, p.ChangeStatus))
+	register("POST "+api+"/management/accounts/{id}/display-name", writePlatformID(g, p.Profiles.ManagedName))
 	register("POST "+api+"/management/accounts/{id}/credential-actions", writePlatformID(g, p.Credentials.IssueCredential))
 	register("POST "+api+"/management/registrations", writePlatform(g, p.Applications.RegisterApplication))
 	register("POST "+api+"/management/grants", writePlatform(g, p.Applications.Grant))

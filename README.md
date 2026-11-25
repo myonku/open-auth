@@ -31,6 +31,7 @@ setup 创建 Git 忽略的 `.env.development` 并初始化持久开发库。star
 - [S-12 认证安全与威胁边界](.docs/S-12-认证安全与威胁边界.md)
 - [S-14 需求追踪与验收矩阵](.docs/S-14-需求追踪与验收矩阵.md)
 - [P-01 开发实施与验证计划](.docs/P-01-架构与选型验证计划.md)
+- [P-03 跨基地账号与同组织名单结项记录](.docs/archive/2026-11-25/P-03-跨基地账号与同组织名单实施计划.md)
 - [MySQL 基线及表清单](schemas/README.md)
 - [M0 依赖与发布清单](deploy/m0-release.md)
 - [文档归档约定](.docs/archive/README.md)

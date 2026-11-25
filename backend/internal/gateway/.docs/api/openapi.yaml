@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: OpenAuth
-  version: 0.3.1
+  version: 0.3.2
   description: 平台接口、OpenID Connect 和应用准入。登录回调路径以部署配置为准。
 paths:
   /.well-known/openid-configuration:
@@ -305,6 +305,20 @@ paths:
         '403': {"$ref": "#/components/responses/BusinessError"}
         '404': {"$ref": "#/components/responses/BusinessError"}
         '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/me/organizations/{id}/members:
+    get:
+      summary: "分页查看本人直属组织的成员"
+      description: "每一页都校验当前账号在指定组织的有效直属成员关系。游标绑定当前账号与组织。"
+      security: [{"PlatformCookie": []}]
+      parameters:
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        - {"name": "cursor", "in": "query", "schema": {"type": "string", "maxLength": 512}}
+      responses:
+        '200': {"description": "直属成员名单", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RosterPage"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
   /v1/management/organizations:
     get:
       summary: "列出当前范围内的组织概要"
@@ -348,10 +362,11 @@ paths:
         - { $ref: '#/components/parameters/MemberQuery' }
     post:
       summary: "创建待激活账号"
+      description: "kind 默认为 standard。仅系统管理员可创建 cross_base 账号，acting_org_id 应缺省或为全零，email 应缺省或为空。"
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
       parameters:
         - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
-      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["display_name", "reason"], "properties": {"display_name": {"type": "string"}, "email": {"type": "string"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["display_name", "reason"], "properties": {"kind": {"$ref": "#/components/schemas/AccountKind"}, "display_name": {"type": "string"}, "email": {"type": "string"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
       responses:
         '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -569,9 +584,26 @@ paths:
         '409': {"$ref": "#/components/responses/BusinessError"}
         '429': {"$ref": "#/components/responses/BusinessError"}
         '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/accounts/{id}/display-name:
+    post:
+      summary: "系统管理员修改跨基地账号展示名"
+      security: [{"PlatformCookie": [], "CSRFHeader": []}]
+      parameters:
+        - {"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}
+        - {"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["display_name", "expected_version", "reason"], "properties": {"display_name": {"type": "string", "minLength": 1, "maxLength": 160}, "expected_version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      responses:
+        '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
+        '400': {"$ref": "#/components/responses/BusinessError"}
+        '401': {"$ref": "#/components/responses/BusinessError"}
+        '403': {"$ref": "#/components/responses/BusinessError"}
+        '404': {"$ref": "#/components/responses/BusinessError"}
+        '409': {"$ref": "#/components/responses/BusinessError"}
+        '503': {"$ref": "#/components/responses/BusinessError"}
   /v1/management/accounts/{id}/credential-actions:
     post:
       summary: "发起激活或重置行动"
+      description: "跨基地账号由系统管理员使用 in_person 发起 activate 或 reset。"
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
       parameters:
         - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
@@ -1293,7 +1325,23 @@ components:
     ManagementProfile: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "system_admin": {"type": "boolean"}, "email": {"type": "string"}, "phone": {"type": "string"}, "base_id": {"type": "string", "format": "uuid"}, "duties": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}, "memberships": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}}}
     Relation: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}}
     Organization: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "parent_id": {"type": "string", "format": "uuid"}, "kind": {"type": "string"}, "name": {"type": "string"}, "state": {"type": "string"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}
-    Member: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "membership_id": {"type": "string", "format": "uuid"}}}
+    AccountKind: {type: string, enum: [standard, cross_base]}
+    Member: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "membership_id": {"type": "string", "format": "uuid"}, "kind": {"$ref": "#/components/schemas/AccountKind"}}}
+    RosterMember:
+      type: object
+      additionalProperties: false
+      required: [id, display_name, email, state]
+      properties:
+        id: {type: string, format: uuid, description: "成员在名单中的稳定行标识"}
+        display_name: {type: string}
+        email: {type: string, description: "当前已验证的绑定邮箱，未绑定时为空"}
+        state: {type: string, enum: [pending, active, disabled, frozen]}
+    RosterPage:
+      type: object
+      required: [data]
+      properties:
+        data: {type: array, maxItems: 50, items: {$ref: "#/components/schemas/RosterMember"}}
+        next_cursor: {type: string}
     ApprovalView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "target_org_id": {"type": "string", "format": "uuid"}, "kind": {"type": "string"}, "state": {"type": "string"}, "organization": {"type": "string"}, "applicant": {"type": "string"}, "reason": {"type": "string"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "side": {"type": "string"}, "step_org_id": {"type": "string", "format": "uuid"}, "can_withdraw": {"type": "boolean"}, "can_accept": {"type": "boolean"}}}
     ApplicationView:
       type: object

@@ -57,7 +57,11 @@ type testServer struct {
 
 func newTestServer(t *testing.T, kid string) *testServer {
 	t.Helper()
-	db := testDatabase(t)
+	return startTestServer(t, kid, testDatabase(t))
+}
+
+func startTestServer(t *testing.T, kid string, db *sql.DB) *testServer {
+	t.Helper()
 	server := httptest.NewUnstartedServer(nil)
 	origin := "http://" + server.Listener.Addr().String()
 	var settings config.Settings
@@ -143,13 +147,14 @@ func testSigningKey(t *testing.T, id string) signingFixture {
 
 func testDatabase(t *testing.T) *sql.DB {
 	t.Helper()
-	return databaseAtBaseline(t, false)
+	return databaseAtBaseline(t, "")
 }
 
 const m3Migration = "014_application_delivery.sql"
 const p02Migration = "015_acceptance_recovery.sql"
+const p03Migration = "016_cross_base_accounts.sql"
 
-func databaseAtBaseline(t *testing.T, previous bool) *sql.DB {
+func databaseAtBaseline(t *testing.T, stopBefore string) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("OPEN_AUTH_INTEGRATION_MYSQL_DSN")
 	if dsn == "" {
@@ -194,7 +199,7 @@ func databaseAtBaseline(t *testing.T, previous bool) *sql.DB {
 		t.Fatal(err)
 	}
 	for _, file := range strings.Fields(string(manifest)) {
-		if previous && file == m3Migration {
+		if file == stopBefore {
 			break
 		}
 		ddl, err := os.ReadFile(filepath.Join(schemaDir, file))

@@ -119,6 +119,15 @@ func (p *Service) CreateAction(ctx context.Context, tx *sql.Tx, a session.Actor,
 	if (state.state == "pending") != (purpose == "activate") {
 		return operation.Result{}, authenticator.ErrConflict
 	}
+	if channel == "email" {
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, "SELECT kind='standard' FROM account WHERE id=?", target[:]).Scan(&allowed); err != nil {
+			return operation.Result{}, err
+		}
+		if !allowed {
+			return operation.Result{}, authenticator.ErrForbidden
+		}
+	}
 	var email string
 	if purpose == "change" {
 		var normalized string
@@ -196,7 +205,7 @@ func (p *Service) RecoverByEmail(ctx context.Context, email, key string) error {
 		out := operation.Result{ID: op, State: "accepted"}
 		var id uuid.UUID
 		err := tx.QueryRowContext(ctx, `SELECT c.account_id FROM email_claim c JOIN account a ON a.id=c.account_id WHERE c.normalized=? AND c.kind='bound'
-			AND a.state<>'pending' AND NOT EXISTS(SELECT 1 FROM system_admin WHERE account_id=a.id)`, normalized).Scan(&id)
+			AND a.kind='standard' AND a.state<>'pending' AND NOT EXISTS(SELECT 1 FROM system_admin WHERE account_id=a.id)`, normalized).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return out, nil
 		}

@@ -22,12 +22,27 @@ type NewAccount struct {
 	DisplayName string    `json:"display_name"`
 	Email       string    `json:"email"`
 	Reason      string    `json:"reason"`
+	Kind        string    `json:"kind,omitempty"`
 }
 
 func (p *Service) CreateAccount(ctx context.Context, a session.Actor, key string, in NewAccount) (operation.Result, error) {
 	audit := dbx.RequestAudit(ctx)
 	audit.ActingOrg, audit.ScopeOrg = in.Org, in.Org
 	in.DisplayName = strings.TrimSpace(in.DisplayName)
+	switch in.Kind {
+	case "", account.Standard:
+		in.Kind = ""
+	case account.CrossBase:
+		if !a.System {
+			return operation.Result{}, authenticator.ErrForbidden
+		}
+		if in.Org != uuid.Nil || strings.TrimSpace(in.Email) != "" {
+			return operation.Result{}, engine.ErrInput
+		}
+		in.Email = ""
+	default:
+		return operation.Result{}, engine.ErrInput
+	}
 	if !operation.ValidReason(in.Reason) || (in.Org == uuid.Nil && !a.System) || in.DisplayName == "" || len([]rune(in.DisplayName)) > 160 {
 		return operation.Result{}, engine.ErrInput
 	}
@@ -46,7 +61,7 @@ func (p *Service) CreateAccount(ctx context.Context, a session.Actor, key string
 		if _, err := organization.RequireDuty(ctx, tx, a, in.Org); err != nil {
 			return operation.Result{}, err
 		}
-		result, err := p.createAccount(ctx, tx, base, in.Org, in.DisplayName, in.Email)
+		result, err := p.createAccount(ctx, tx, base, in)
 		if err != nil {
 			return operation.Result{}, err
 		}
@@ -62,23 +77,26 @@ func (p *Service) CreateAccount(ctx context.Context, a session.Actor, key string
 	})
 }
 
-func (p *Service) createAccount(ctx context.Context, tx *sql.Tx, base, org uuid.UUID, name, email string) (operation.Result, error) {
+func (p *Service) createAccount(ctx context.Context, tx *sql.Tx, base uuid.UUID, in NewAccount) (operation.Result, error) {
 	id := uuid.New()
 	login := "u-" + strings.ReplaceAll(id.String(), "-", "")
-	if _, err := tx.ExecContext(ctx, `INSERT INTO account (id,home_base_id,login_name,display_name,state,created_at)
-		VALUES (?,?,?,?,'pending',UTC_TIMESTAMP(6))`, id[:], dbx.NullableID(base), login, name); err != nil {
+	if in.Kind == "" {
+		in.Kind = account.Standard
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO account (id,home_base_id,login_name,display_name,kind,state,created_at)
+		VALUES (?,?,?,?,?,'pending',UTC_TIMESTAMP(6))`, id[:], dbx.NullableID(base), login, in.DisplayName, in.Kind); err != nil {
 		return operation.Result{}, err
 	}
 	if err := p.engine.ProvisionSubject(ctx, tx, id); err != nil {
 		return operation.Result{}, err
 	}
-	if org != uuid.Nil {
-		if _, err := organization.AddMember(ctx, tx, id, org); err != nil {
+	if in.Org != uuid.Nil {
+		if _, err := organization.AddMember(ctx, tx, id, in.Org); err != nil {
 			return operation.Result{}, err
 		}
 	}
-	if strings.TrimSpace(email) != "" {
-		display, normalized, err := credential.NormalizeAddress(email)
+	if strings.TrimSpace(in.Email) != "" {
+		display, normalized, err := credential.NormalizeAddress(in.Email)
 		if err != nil {
 			return operation.Result{}, err
 		}
@@ -127,10 +145,10 @@ func (p *Service) ChangeStatus(ctx context.Context, a session.Actor, id uuid.UUI
 			return operation.Result{}, err
 		}
 		var base uuid.UUID
-		var state string
+		var state, kind string
 		var frozen bool
 		var version uint64
-		if err := tx.QueryRowContext(ctx, "SELECT home_base_id,state,frozen,version FROM account WHERE id=?", id[:]).Scan(&base, &state, &frozen, &version); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT home_base_id,state,kind,frozen,version FROM account WHERE id=?", id[:]).Scan(&base, &state, &kind, &frozen, &version); err != nil {
 			return operation.Result{}, err
 		}
 		if version != in.Version || state == "pending" {
@@ -174,7 +192,7 @@ func (p *Service) ChangeStatus(ctx context.Context, a session.Actor, id uuid.UUI
 				}
 			}
 		}
-		apps, err := entitlement.LockBaseRegistrations(ctx, tx, base)
+		apps, err := entitlement.LockStatusRegistrations(ctx, tx, base, id, kind == account.CrossBase)
 		if err != nil {
 			return operation.Result{}, err
 		}
@@ -195,11 +213,11 @@ func (p *Service) ChangeStatus(ctx context.Context, a session.Actor, id uuid.UUI
 			if nowActive == wasActive && !(in.Frozen && !frozen) {
 				continue
 			}
-			ok, err := entitlement.Eligible(ctx, tx, id, app, base)
+			ok, err := entitlement.Eligible(ctx, tx, id, app.ID, app.Base)
 			if err != nil {
 				return operation.Result{}, err
 			}
-			if err := entitlement.Publish(ctx, tx, op, app, id, nowActive && ok, !nowActive && (in.Immediate || in.Frozen)); err != nil {
+			if err := entitlement.Publish(ctx, tx, op, app.ID, id, nowActive && ok, !nowActive && (in.Immediate || in.Frozen)); err != nil {
 				return operation.Result{}, err
 			}
 		}

@@ -66,20 +66,43 @@ export function EditOrganization({ org, archive, ...callbacks }: FormCallbacks &
 export function CreateAccount({ organizations, ...callbacks }: FormCallbacks & { organizations: Organization[] }) {
   const { t } = useTranslation(['management', 'common']);
   const { me, organization } = useSession();
+  const [kind, setKind] = useState('standard');
+  const crossBase = kind === 'cross_base';
   return (
     <MutationForm {...callbacks} endpoint="/management/accounts" action={t('organizations.account.createPending')} lookupReceipt
       fields={(data) => ({
         display_name: text(data, 'name'), email: text(data, 'email'), reason: text(data, 'reason'),
-        acting_org_id: me.system_admin ? noneOrId(data, 'org') : organization,
+        acting_org_id: crossBase ? EMPTY_ID : me.system_admin ? noneOrId(data, 'org') : organization,
+        ...(crossBase && { kind }),
       })}>
       {me.system_admin && (
+        <Field label={t('organizations.account.kind')} select value={kind} onChange={(event) => setKind(event.target.value)}>
+          {option('standard', t('organizations.account.standard'))}
+          {option('cross_base', t('organizations.account.crossBase'))}
+        </Field>
+      )}
+      {me.system_admin && !crossBase && (
         <Field label={t('organizations.account.membership')} name="org" select defaultValue="" slotProps={{ select: { displayEmpty: true } }}>
           {option('', t('organizations.account.noMembership'))}
           {organizations.filter((org) => org.state === 'active').map((org) => option(org.id, org.name))}
         </Field>
       )}
       <Field label={t('common:fields.displayName')} name="name" required slotProps={{ htmlInput: { maxLength: 160 } }} />
-      <Field label={t('organizations.account.optionalEmail')} type="email" name="email" />
+      {!crossBase && <Field label={t('organizations.account.optionalEmail')} type="email" name="email" />}
+      <ReasonField />
+    </MutationForm>
+  );
+}
+
+export function EditAccountName({ member, ...callbacks }: FormCallbacks & { member: Member }) {
+  const { t } = useTranslation(['management', 'common']);
+  return (
+    <MutationForm {...callbacks} endpoint={'/management/accounts/' + member.id + '/display-name'}
+      action={t('organizations.account.saveName')} lookupReceipt fields={(data) => ({
+        display_name: text(data, 'name'), expected_version: member.version, reason: text(data, 'reason'),
+      })}>
+      <Field label={t('common:fields.displayName')} name="name" defaultValue={member.display_name} required
+        slotProps={{ htmlInput: { maxLength: 160 } }} />
       <ReasonField />
     </MutationForm>
   );
@@ -163,15 +186,18 @@ export function IssueCredential({ member, purpose, ...callbacks }: FormCallbacks
   const { t } = useTranslation('management');
   const { organization } = useSession();
   const changeEmail = purpose === 'change';
+  const crossBase = member.kind === 'cross_base';
   return (
     <MutationForm {...callbacks} endpoint={'/management/accounts/' + member.id + '/credential-actions'} action={t('organizations.credential.issue')} lookupReceipt
       fields={(data) => ({
-        acting_org_id: organization, purpose, channel: changeEmail ? 'email' : text(data, 'channel'),
+        acting_org_id: organization, purpose, channel: changeEmail ? 'email' : crossBase ? 'in_person' : text(data, 'channel'),
         reason: text(data, 'reason'), email: text(data, 'email'), current_password: text(data, 'password'),
         identity_verified: data.has('verified'),
       })}>
       <Typography>{t('fields.personReference', { displayName: member.display_name, loginName: member.login_name })}</Typography>
-      {changeEmail ? <Field label={t('organizations.credential.newEmail')} name="email" required type="email" /> : (
+      {changeEmail && <Field label={t('organizations.credential.newEmail')} name="email" required type="email" />}
+      {crossBase && <Typography>{t('organizations.credential.inPerson')}</Typography>}
+      {!changeEmail && !crossBase && (
         <Field label={t('organizations.credential.channel')} name="channel" select required defaultValue="in_person">
           {option('in_person', t('organizations.credential.inPerson'))}{option('email', t('organizations.credential.sendEmail'))}
         </Field>

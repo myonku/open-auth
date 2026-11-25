@@ -14,6 +14,11 @@ import (
 )
 
 // Authority reads account and registration rows for both in-process modules.
+const (
+	Standard  = "standard"
+	CrossBase = "cross_base"
+)
+
 type Authority struct{ DB *sql.DB }
 
 func (a Authority) FindLogin(ctx context.Context, name string) (uuid.UUID, error) {

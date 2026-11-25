@@ -429,7 +429,7 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 		if _, err := tx.ExecContext(ctx, "DELETE FROM email_claim WHERE kind='registration' AND request_id=?", r.id[:]); err != nil {
 			return operation.Result{}, err
 		}
-		account, err := p.createAccount(ctx, tx, r.base, r.target, r.name, email)
+		account, err := p.createAccount(ctx, tx, r.base, NewAccount{Org: r.target, DisplayName: r.name, Email: email})
 		if err != nil {
 			return operation.Result{}, err
 		}

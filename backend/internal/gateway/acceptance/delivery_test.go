@@ -31,6 +31,7 @@ type m3Fixture struct {
 	admin, user     *http.Client
 	owner           platform.Me
 	login, password string
+	adminPassword   string
 }
 
 func newM3Fixture(t *testing.T) m3Fixture {
@@ -40,8 +41,14 @@ func newM3Fixture(t *testing.T) m3Fixture {
 	if err := s.platform.Sessions.Initialize(t.Context(), 1, "acceptance-admin", adminPassword); err != nil {
 		t.Fatal(err)
 	}
-	admin, user := newBrowser(t), newBrowser(t)
+	admin := newBrowser(t)
 	loginBrowser(t, admin, s.origin, "acceptance-admin", adminPassword, nil)
+	return createTestBase(t, s, admin, adminPassword, "M3 base")
+}
+
+func createTestBase(t *testing.T, s *testServer, admin *http.Client, adminPassword, name string) m3Fixture {
+	t.Helper()
+	user := newBrowser(t)
 	var candidate, activation, invite operation.Result
 	password := testSecret(24)
 	requestJSON(t, admin, s.origin, "POST", "/v1/management/accounts", "", map[string]any{"display_name": "M3 owner", "reason": "Create test account"}, &candidate, 200)
@@ -51,14 +58,14 @@ func newM3Fixture(t *testing.T) m3Fixture {
 	requestJSON(t, user, s.origin, "POST", "/v1/credentials/actions/redeem", "", map[string]string{"action_code": activation.Action, "new_password": password}, nil, 200)
 	loginBrowser(t, user, s.origin, candidate.Login, password, nil)
 	requestJSON(t, admin, s.origin, "POST", "/v1/management/organizations", "", map[string]any{
-		"name": "M3 base", "kind": "base", "candidate_id": candidate.ID, "initial_membership": true, "reason": "Create test base",
+		"name": name, "kind": "base", "candidate_id": candidate.ID, "initial_membership": true, "reason": "Create test base",
 	}, &invite, 200)
 	path := "/v1/management/requests/" + invite.ID.String() + "/decisions"
 	requestJSON(t, user, s.origin, "POST", path, "", map[string]string{"decision": "accept", "expected_version": "1", "reason": "Accept the invitation"}, nil, 200)
 	requestJSON(t, admin, s.origin, "POST", path, "", map[string]string{"side": "system", "decision": "approve", "expected_version": "2", "reason": "Approve the invitation"}, nil, 200)
 	var owner platform.Me
 	requestJSON(t, user, s.origin, "GET", "/v1/management/me", "", nil, &owner, 200)
-	return m3Fixture{s: s, admin: admin, user: user, owner: owner, login: candidate.Login, password: password}
+	return m3Fixture{s: s, admin: admin, user: user, owner: owner, login: candidate.Login, password: password, adminPassword: adminPassword}
 }
 
 func (f m3Fixture) register(t *testing.T, key string) operation.Result {
@@ -681,7 +688,7 @@ func TestM3CredentialLifecycle(t *testing.T) {
 }
 
 func TestM3UpgradeBaseline3(t *testing.T) {
-	db := databaseAtBaseline(t, true)
+	db := databaseAtBaseline(t, m3Migration)
 	base, reg, epoch, op, event, person := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	admitted, admittedEvent, prior, newer := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	closedReg, closeOp, terminalEvent := uuid.New(), uuid.New(), uuid.New()

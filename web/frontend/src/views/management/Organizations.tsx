@@ -28,7 +28,7 @@ import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useResource } from '../../hooks/useResource';
 import { useSession } from '../../router/session';
 import {
-  AccountStatus, AssignMember, ChangeDuty, ChangeMember, CreateAccount, CreateOrganization, EditOrganization, IssueCredential,
+  AccountStatus, AssignMember, ChangeDuty, ChangeMember, CreateAccount, CreateOrganization, EditAccountName, EditOrganization, IssueCredential,
 } from './OrganizationForms';
 
 const emptyOrganizations: Organization[] = [];
@@ -43,12 +43,13 @@ const modeTitleKeys = {
   archive: 'organizations.dialog.archive',
   assign: 'organizations.dialog.assign',
   status: 'organizations.dialog.status',
+  renameAccount: 'organizations.account.rename',
   activate: 'organizations.dialog.activate',
   reset: 'organizations.dialog.reset',
   change: 'organizations.dialog.change',
 } as const;
 
-type MemberMode = 'removeMember' | 'assign' | 'status' | 'activate' | 'reset' | 'change';
+type MemberMode = 'removeMember' | 'assign' | 'status' | 'renameAccount' | 'activate' | 'reset' | 'change';
 type Mode = { kind: 'createOrganization' | 'createAccount' | 'addMember' | 'duty' }
   | { kind: 'rename' | 'archive'; org: Organization }
   | { kind: MemberMode; member: Member };
@@ -103,6 +104,11 @@ export default function Organizations() {
     { field: 'display_name', headerName: t('organizations.columns.member'), flex: 1, minWidth: 130 },
     { field: 'login_name', headerName: t('common:fields.loginName'), minWidth: 150 },
     { field: 'id', headerName: t('fields.accountId'), minWidth: 260 },
+    ...(selectedScope === EMPTY_ID ? [{
+      field: 'kind', headerName: t('organizations.account.kind'), minWidth: 110,
+      renderCell: ({ row }: { row: Member }) => row.kind === 'cross_base' ?
+        t('organizations.account.crossBase') : row.id === me.id ? t('organizations.account.system') : t('organizations.account.standard'),
+    }] : []),
     ...(selectedScope === EMPTY_ID ? [] : [{ field: 'membership_id', headerName: t('fields.membershipId'), minWidth: 260 }]),
     { field: 'state', headerName: t('fields.state'), minWidth: 100, renderCell: ({ row }) => <Chip size="small" label={label(row.frozen ? 'frozen' : row.state)} /> },
     recordActions<Member>(t('fields.actions'), (row) => {
@@ -110,9 +116,13 @@ export default function Organizations() {
       const action = (kind: MemberMode, icon: React.ReactElement) => ({
         id: kind, icon, label: t(modeTitleKeys[kind]), onClick: () => setMode({ kind, member: row }),
       });
+      const crossBase = row.kind === 'cross_base';
       return [
+        ...(crossBase ? [action('renameAccount', <EditOutlined />)] : []),
         ...(row.state === 'pending' ? [action('activate', <KeyOutlined />)] : [
-          action('reset', <KeyOutlined />), action('change', <EditOutlined />), action('status', <EditOutlined />),
+          action('reset', <KeyOutlined />),
+          ...(!crossBase ? [action('change', <EditOutlined />)] : []),
+          action('status', <EditOutlined />),
         ]),
         ...(selectedScope !== EMPTY_ID ? [action('removeMember', <PersonRemoveOutlined />)] : []),
         ...(!me.system_admin && children.length ? [action('assign', <GroupOutlined />)] : []),
@@ -205,6 +215,7 @@ export default function Organizations() {
           {mode.kind === 'assign' && <AssignMember member={mode.member} children={children} {...callbacks} />}
           {mode.kind === 'duty' && <ChangeDuty org={selectedScope} duties={duties.data ?? emptyMembers} {...callbacks} />}
           {mode.kind === 'status' && <AccountStatus member={mode.member} {...callbacks} />}
+          {mode.kind === 'renameAccount' && <EditAccountName member={mode.member} {...callbacks} />}
           {(mode.kind === 'activate' || mode.kind === 'reset' || mode.kind === 'change') && <IssueCredential member={mode.member} purpose={mode.kind} {...callbacks} />}
         </ActionDialog>
       )}

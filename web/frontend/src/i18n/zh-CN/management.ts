@@ -29,6 +29,11 @@ export default {
       administrator: '组织管理员',
       empty: '当前没有直属成员关系或管理职责。',
     },
+    roster: {
+      open: '查看成员',
+      title: '{{organization}}的直属成员',
+      empty: '当前没有直属成员。',
+    },
     request: {
       title: '发起组织申请',
       viewProgress: '查看进度',
@@ -102,6 +107,12 @@ export default {
     },
     account: {
       createPending: '创建待激活账号',
+      kind: '账号类型',
+      standard: '普通账号',
+      system: '系统管理员',
+      crossBase: '跨基地账号',
+      rename: '修改展示名',
+      saveName: '保存展示名',
       membership: '直属组织',
       noMembership: '暂不分配组织',
       optionalEmail: '邮箱（可选）',

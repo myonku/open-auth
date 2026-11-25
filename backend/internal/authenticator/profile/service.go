@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
+	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/delivery"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
@@ -67,6 +68,49 @@ func (p *Service) Name(ctx context.Context, a session.Actor, key string, in Disp
 	return p.update(ctx, a, key, "profile_display_name", in, in.Version, &in.Display, nil, false)
 }
 
+type ManagedDisplayPatch struct {
+	DisplayPatch
+	Reason string `json:"reason"`
+}
+
+func (p *Service) ManagedName(ctx context.Context, a session.Actor, id uuid.UUID, key string, in ManagedDisplayPatch) (operation.Result, error) {
+	audit := dbx.RequestAudit(ctx)
+	audit.ActingOrg, audit.ScopeOrg, audit.Subject = uuid.Nil, uuid.Nil, id
+	if !a.System {
+		return operation.Result{}, authenticator.ErrForbidden
+	}
+	in.Display = strings.TrimSpace(in.Display)
+	if id == uuid.Nil || in.Version == 0 || !validDisplayName(in.Display) || !operation.ValidReason(in.Reason) {
+		return operation.Result{}, engine.ErrInput
+	}
+	const action = "cross_base_display_name"
+	input := struct {
+		ID    uuid.UUID
+		Patch ManagedDisplayPatch
+	}{id, in}
+	return p.operations.RunChecked(ctx, a.ID.String(), action, key, input, func(ctx context.Context, tx *sql.Tx) error {
+		if err := account.LockAll(ctx, tx, a.ID, id); err != nil {
+			return err
+		}
+		if err := session.RecheckActor(ctx, tx, a); err != nil {
+			return err
+		}
+		var kind string
+		if err := tx.QueryRowContext(ctx, "SELECT kind FROM account WHERE id=?", id[:]).Scan(&kind); err != nil {
+			return err
+		}
+		if kind != account.CrossBase {
+			return authenticator.ErrForbidden
+		}
+		return nil
+	}, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
+		if err := updateFields(ctx, tx, op, id, in.Version, &in.Display, nil, false); err != nil {
+			return operation.Result{}, err
+		}
+		return result(id, in.Version+1), operation.Audit(ctx, tx, a.ID, uuid.Nil, id, uuid.Nil, op, action, in.Reason)
+	})
+}
+
 type PhonePatch struct {
 	Phone   *string `json:"phone"`
 	Version uint64  `json:"expected_version,string"`
@@ -95,29 +139,38 @@ func cleanPhone(raw *string) *string {
 	return &value
 }
 
+func validDisplayName(name string) bool {
+	return name != "" && utf8.RuneCountInString(name) <= 160
+}
+
 func (p *Service) update(ctx context.Context, a session.Actor, key, action string, input any, version uint64, name, phone *string, changePhone bool) (operation.Result, error) {
-	if version == 0 || name != nil && (*name == "" || utf8.RuneCountInString(*name) > 160) ||
+	if version == 0 || name != nil && !validDisplayName(*name) ||
 		phone != nil && utf8.RuneCountInString(*phone) > 32 {
 		return operation.Result{}, engine.ErrInput
 	}
 	return p.operations.RunChecked(ctx, a.ID.String(), action, key, input,
 		func(ctx context.Context, tx *sql.Tx) error { return session.LockActor(ctx, tx, a) },
 		func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
-			var previous string
-			if err := checkVersion(ctx, tx, a.ID, version, &previous); err != nil {
+			if err := updateFields(ctx, tx, op, a.ID, version, name, phone, changePhone); err != nil {
 				return operation.Result{}, err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE account SET display_name=COALESCE(?,display_name),
-				phone=IF(?,?,phone),version=version+1 WHERE id=?`, name, changePhone, phone, a.ID[:]); err != nil {
-				return operation.Result{}, err
-			}
-			if name != nil && *name != previous {
-				if err := publishDisplay(ctx, tx, op, a.ID, *name); err != nil {
-					return operation.Result{}, err
-				}
 			}
 			return result(a.ID, version+1), operation.Audit(ctx, tx, a.ID, uuid.Nil, a.ID, uuid.Nil, op, action)
 		})
+}
+
+func updateFields(ctx context.Context, tx *sql.Tx, op, id uuid.UUID, version uint64, name, phone *string, changePhone bool) error {
+	var previous string
+	if err := checkVersion(ctx, tx, id, version, &previous); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE account SET display_name=COALESCE(?,display_name),
+		phone=IF(?,?,phone),version=version+1 WHERE id=?`, name, changePhone, phone, id[:]); err != nil {
+		return err
+	}
+	if name != nil && *name != previous {
+		return publishDisplay(ctx, tx, op, id, *name)
+	}
+	return nil
 }
 
 func publishDisplay(ctx context.Context, tx *sql.Tx, op, account uuid.UUID, name string) error {

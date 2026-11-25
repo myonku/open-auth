@@ -21,7 +21,8 @@ const EffectiveSources = `WITH RECURSIVE live AS (
 
 // EligibilityPredicate uses account a, base o and the live grant CTE above.
 const EligibilityPredicate = `(
-		EXISTS(SELECT 1 FROM membership m WHERE m.account_id=a.id AND m.org_id=o.id AND m.live_slot=1 AND m.started_at<=UTC_TIMESTAMP(6))
+		a.kind='cross_base'
+		OR EXISTS(SELECT 1 FROM membership m WHERE m.account_id=a.id AND m.org_id=o.id AND m.live_slot=1 AND m.started_at<=UTC_TIMESTAMP(6))
 		OR EXISTS(SELECT 1 FROM admin_duty d JOIN organization duty_org ON duty_org.id=d.org_id
 			WHERE d.account_id=a.id AND d.live_slot=1 AND duty_org.state='active' AND a.home_base_id=o.id AND
 			((duty_org.kind='base' AND duty_org.id=o.id) OR (duty_org.kind='department' AND duty_org.parent_id=o.id)))
@@ -59,6 +60,32 @@ func LockBaseRegistrations(ctx context.Context, tx *sql.Tx, base uuid.UUID) ([]u
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+type RegistrationScope struct {
+	ID, Base uuid.UUID
+}
+
+// LockStatusRegistrations finds registrations affected by a locked account's status.
+func LockStatusRegistrations(ctx context.Context, tx *sql.Tx, base, account uuid.UUID, crossBase bool) ([]RegistrationScope, error) {
+	condition, scope := "r.base_id=?", base
+	if crossBase {
+		condition, scope = `EXISTS(SELECT 1 FROM app_subject s WHERE s.account_id=? AND s.registration_id=r.id)`, account
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.base_id FROM app_registration r WHERE `+condition+` AND r.state<>'closed' ORDER BY r.id FOR UPDATE`, scope[:])
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []RegistrationScope
+	for rows.Next() {
+		var registration RegistrationScope
+		if err := rows.Scan(&registration.ID, &registration.Base); err != nil {
+			return nil, err
+		}
+		out = append(out, registration)
+	}
+	return out, rows.Err()
 }
 
 func Snapshot(ctx context.Context, tx *sql.Tx, registration, base uuid.UUID) (map[uuid.UUID]bool, error) {

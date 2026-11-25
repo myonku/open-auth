@@ -49,8 +49,11 @@ func (g *Gate) lockPolicy(ctx context.Context, tx *sql.Tx, b engine.BindingEvide
 	var p currentPolicy
 	var err error
 	p.epoch, p.accountActive, err = g.authority.LockAccount(ctx, tx, b.AccountID)
-	if err != nil || b.RegistrationID == uuid.Nil {
-		p.eligible = b.RegistrationID == uuid.Nil
+	if err != nil {
+		return p, err
+	}
+	if b.RegistrationID == uuid.Nil {
+		err = tx.QueryRowContext(ctx, "SELECT kind='standard' FROM account WHERE id=?", b.AccountID[:]).Scan(&p.eligible)
 		return p, err
 	}
 	if err := g.authority.LockRegistration(ctx, tx, b.RegistrationID); err != nil {
