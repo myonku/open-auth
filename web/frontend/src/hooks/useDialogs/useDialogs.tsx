@@ -266,11 +266,13 @@ export function PromptDialog({ open, payload, onClose }: PromptDialogProps) {
       slotProps={{
         paper: {
           component: 'form',
-          onSubmit: async (event: React.FormEvent<HTMLFormElement>) => {
+          onSubmit: async (event: React.SubmitEvent<HTMLDivElement>) => {
             event.preventDefault();
+            const form = event.currentTarget;
+            if (!(form instanceof HTMLFormElement)) return;
             try {
               setLoading(true);
-              const formData = new FormData(event.currentTarget);
+              const formData = new FormData(form);
               const value = formData.get(name) ?? '';
 
               if (typeof value !== 'string') {

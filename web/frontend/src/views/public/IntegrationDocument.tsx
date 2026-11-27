@@ -1,6 +1,5 @@
 import { type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
-import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Link from '@mui/material/Link';
@@ -75,8 +74,8 @@ export default function IntegrationDocument({ document }: { document: keyof type
         { title: t('navigation:pages.onboarding'), path: '/onboarding' },
         { title },
       ]}
-      actions={<Button href={'/v1' + path} variant="outlined">{t('onboarding.documents.viewSource')}</Button>}>
-      <Resource query={markdown}>{(source) => source.trim() ? (
+      onRefresh={markdown.reload} sourceLink={{ href: '/v1' + path, label: t('onboarding.documents.viewSource') }}>
+      <Resource query={markdown} loadingShape="article">{(source) => source.trim() ? (
         <Card component="article" variant="outlined">
           <CardContent>
             <ReactMarkdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkGfm]} components={components}>

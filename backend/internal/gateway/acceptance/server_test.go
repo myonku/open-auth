@@ -238,7 +238,16 @@ func newBrowser(t *testing.T) *http.Client {
 
 func loginBrowser(t *testing.T, b *http.Client, origin, login, password string, restart func()) {
 	t.Helper()
-	res, err := b.Get(origin + "/platform/login")
+	loginBrowserTo(t, b, origin, login, password, "", restart)
+}
+
+func loginBrowserTo(t *testing.T, b *http.Client, origin, login, password, returnTo string, restart func()) {
+	t.Helper()
+	path := "/platform/login"
+	if returnTo != "" {
+		path += "?return=" + url.QueryEscape(returnTo)
+	}
+	res, err := b.Get(origin + path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +286,9 @@ func loginBrowser(t *testing.T, b *http.Client, origin, login, password string, 
 		t.Logf("callback error code: %s", testErrorCode.Find(data))
 	}
 	assertStatus(t, res, 303)
+	if returnTo != "" && res.Header.Get("Location") != returnTo {
+		t.Fatalf("platform callback returned %q, want %q", res.Header.Get("Location"), returnTo)
+	}
 	res, err = b.Get(location.String())
 	if err != nil {
 		t.Fatal(err)

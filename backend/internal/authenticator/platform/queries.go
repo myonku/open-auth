@@ -2,12 +2,14 @@ package platform
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
+	"open-auth/internal/dbx"
 )
 
 type Person struct {
@@ -76,13 +78,28 @@ func (p *Service) Organizations(ctx context.Context, a session.Actor, acting uui
 		defer rows.Close()
 		return organization.Scan(rows)
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT o.id,o.parent_id,o.kind,o.name,o.state,o.version FROM organization o JOIN admin_duty d
-		ON d.org_id=? AND d.account_id=? AND d.live_slot=1 WHERE o.state='active' AND (o.id=d.org_id OR o.parent_id=d.org_id) ORDER BY o.name,o.id`, acting[:], a.ID[:])
+	tx, err := dbx.Begin(ctx, p.db)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := session.LockActor(ctx, tx, a); err != nil {
+		return nil, err
+	}
+	if _, err := organization.ActiveDuty(ctx, tx, a.ID, acting); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT "+organization.Columns+" FROM organization WHERE state='active' AND (id=? OR parent_id=?) ORDER BY name,id", acting[:], acting[:])
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	return organization.Scan(rows)
+	out, err := organization.Scan(rows)
+	if err != nil {
+		return nil, err
+	}
+	rows.Close()
+	return out, tx.Commit()
 }
 
 type Member struct {
@@ -92,30 +109,73 @@ type Member struct {
 }
 
 type RequestView struct {
-	ID          uuid.UUID `json:"id"`
-	Target      uuid.UUID `json:"target_org_id"`
-	Kind        string    `json:"kind"`
-	State       string    `json:"state"`
-	TargetName  string    `json:"organization"`
-	Applicant   string    `json:"applicant"`
-	Reason      string    `json:"reason"`
-	Version     uint64    `json:"version,string"`
-	Side        string    `json:"side"`
-	StepOrg     uuid.UUID `json:"step_org_id"`
-	CanWithdraw bool      `json:"can_withdraw"`
-	CanAccept   bool      `json:"can_accept"`
+	ID          uuid.UUID     `json:"id"`
+	Target      uuid.UUID     `json:"target_org_id"`
+	Kind        string        `json:"kind"`
+	State       string        `json:"state"`
+	TargetName  string        `json:"organization"`
+	Applicant   string        `json:"applicant"`
+	Reason      string        `json:"reason"`
+	Version     uint64        `json:"version,string"`
+	Side        string        `json:"side"`
+	StepOrg     uuid.UUID     `json:"step_org_id"`
+	CanWithdraw bool          `json:"can_withdraw"`
+	CanAccept   bool          `json:"can_accept"`
+	CanDecide   bool          `json:"can_decide"`
+	AcceptedAt  *time.Time    `json:"candidate_accepted_at,omitempty"`
+	Decision    string        `json:"decision,omitempty"`
+	Steps       []RequestStep `json:"steps,omitempty"`
 }
 
-func (p *Service) Requests(ctx context.Context, a session.Actor, org uuid.UUID) ([]RequestView, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT r.id,r.target_org_id,r.kind,IF(r.state='pending' AND r.expires_at<=UTC_TIMESTAMP(6),'expired',r.state),
+type RequestStep struct {
+	Side         string     `json:"side"`
+	Organization string     `json:"organization"`
+	Decision     string     `json:"decision,omitempty"`
+	DecidedAt    *time.Time `json:"decided_at,omitempty"`
+}
+
+func (p *Service) Requests(ctx context.Context, a session.Actor, org uuid.UUID, view string, request uuid.UUID) ([]RequestView, error) {
+	tx, err := dbx.Begin(ctx, p.db)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := session.LockActor(ctx, tx, a); err != nil {
+		return nil, err
+	}
+	if view == "work" && !a.System {
+		if _, err := organization.ActiveDuty(ctx, tx, a.ID, org); err != nil {
+			return nil, err
+		}
+	}
+	stepScope := `AND (r.kind IN ('bootstrap','assign_child') OR r.initiator_id IS NULL OR r.initiator_id<>?) AND (r.subject_id IS NULL OR r.subject_id<>?)
+		AND (? OR (s.org_id=? AND EXISTS(SELECT 1 FROM admin_duty d WHERE d.org_id=s.org_id AND d.account_id=? AND d.live_slot=1)))`
+	join := "ON s.request_id=r.id " + stepScope
+	where := "(? OR r.initiator_id=? OR r.subject_id=? OR s.request_id IS NOT NULL)"
+	order := "r.created_at DESC,r.id,s.side"
+	args := []any{a.ID[:], a.ID[:], a.ID[:], a.ID[:], a.System, org[:], a.ID[:]}
+	switch view {
+	case "personal":
+		join = "ON FALSE"
+		where = "(r.initiator_id=? OR r.subject_id=?)"
+		args = append(args[:2], a.ID[:], a.ID[:])
+	case "work":
+		where = "s.request_id IS NOT NULL"
+		order = "(r.state='pending' AND r.expires_at>UTC_TIMESTAMP(6) AND s.decision IS NULL) DESC," + order
+	default:
+		join += " AND s.decision IS NULL AND (r.kind<>'bootstrap' OR r.candidate_accepted_at IS NOT NULL)"
+		args = append(args, a.System, a.ID[:], a.ID[:])
+	}
+	if request != uuid.Nil {
+		where += " AND r.id=?"
+		args = append(args, request[:])
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.target_org_id,r.kind,IF(r.state='pending' AND r.expires_at<=UTC_TIMESTAMP(6),'expired',r.state),
 		COALESCE(o.name,''),COALESCE(ac.display_name,r.requested_display_name,''),COALESCE(r.resolution_code,''),r.version,COALESCE(s.side,''),s.org_id,
-		COALESCE(r.initiator_id=?,0),r.kind='bootstrap' AND COALESCE(r.subject_id=?,0) AND r.candidate_accepted_at IS NULL
+		COALESCE(r.initiator_id=?,0),r.kind='bootstrap' AND COALESCE(r.subject_id=?,0) AND r.candidate_accepted_at IS NULL,
+		r.candidate_accepted_at,COALESCE(s.decision,'')
 		FROM approval_request r LEFT JOIN organization o ON o.id=r.target_org_id LEFT JOIN account ac ON ac.id=r.subject_id
-		LEFT JOIN approval_step s ON s.request_id=r.id AND s.decision IS NULL AND (r.kind='bootstrap' AND r.candidate_accepted_at IS NOT NULL OR r.kind<>'bootstrap')
-		AND (r.kind IN ('bootstrap','assign_child') OR r.initiator_id IS NULL OR r.initiator_id<>?) AND (r.subject_id IS NULL OR r.subject_id<>?)
-		AND (? OR (s.org_id=? AND EXISTS(SELECT 1 FROM admin_duty d WHERE d.org_id=s.org_id AND d.account_id=? AND d.live_slot=1)))
-		WHERE (? OR r.initiator_id=? OR r.subject_id=? OR s.request_id IS NOT NULL) ORDER BY r.created_at DESC,r.id LIMIT 150`,
-		a.ID[:], a.ID[:], a.ID[:], a.ID[:], a.System, org[:], a.ID[:], a.System, a.ID[:], a.ID[:])
+		LEFT JOIN approval_step s `+join+` WHERE `+where+` ORDER BY `+order+` LIMIT 150`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -123,12 +183,23 @@ func (p *Service) Requests(ctx context.Context, a session.Actor, org uuid.UUID) 
 	out := []RequestView{}
 	for rows.Next() {
 		var r RequestView
-		if err := rows.Scan(&r.ID, &r.Target, &r.Kind, &r.State, &r.TargetName, &r.Applicant, &r.Reason, &r.Version, &r.Side, &r.StepOrg, &r.CanWithdraw, &r.CanAccept); err != nil {
+		if err := rows.Scan(&r.ID, &r.Target, &r.Kind, &r.State, &r.TargetName, &r.Applicant, &r.Reason, &r.Version, &r.Side, &r.StepOrg, &r.CanWithdraw, &r.CanAccept, &r.AcceptedAt, &r.Decision); err != nil {
 			return nil, err
 		}
+		r.CanDecide = r.State == "pending" && r.Side != "" && r.Decision == "" && (r.Kind != "bootstrap" || r.AcceptedAt != nil)
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if view == "personal" && request != uuid.Nil && len(out) == 1 {
+		out[0].Steps, err = requestProgress(ctx, tx, request)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, tx.Commit()
 }
 
 func (p *Service) ReadDuty(ctx context.Context, a session.Actor, org uuid.UUID) ([]Member, error) {

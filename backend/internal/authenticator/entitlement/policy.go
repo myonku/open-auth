@@ -10,24 +10,30 @@ import (
 	"open-auth/internal/authenticator/delivery"
 )
 
-const EffectiveSources = `WITH RECURSIVE live AS (
-	SELECT s.id,s.kind,s.holder_org_id,s.membership_id FROM grant_source s
-	JOIN organization o ON o.id=s.holder_org_id WHERE s.registration_id=? AND s.kind='root_distribution' AND s.ended_at IS NULL AND o.state='active'
+const EffectiveSources = effectiveSourcesStart + "s.registration_id=?" + effectiveSourcesEnd
+const EffectiveBaseSources = effectiveSourcesStart + "s.registration_id IN (SELECT id FROM app_registration WHERE base_id=?)" + effectiveSourcesEnd
+
+const effectiveSourcesStart = `WITH RECURSIVE live AS (
+	SELECT s.id,s.registration_id,s.kind,s.holder_org_id,s.membership_id FROM grant_source s
+	JOIN organization o ON o.id=s.holder_org_id WHERE `
+const effectiveSourcesEnd = ` AND s.kind='root_distribution' AND s.ended_at IS NULL AND o.state='active'
 	UNION ALL
-	SELECT s.id,s.kind,s.holder_org_id,s.membership_id FROM live parent JOIN grant_edge e ON e.upstream_id=parent.id
+	SELECT s.id,s.registration_id,s.kind,s.holder_org_id,s.membership_id FROM live parent JOIN grant_edge e ON e.upstream_id=parent.id
 	JOIN grant_source s ON s.id=e.child_id JOIN organization o ON o.id=s.holder_org_id
 	WHERE s.ended_at IS NULL AND o.state='active'
 )`
 
-// EligibilityPredicate uses account a, base o and the live grant CTE above.
-const EligibilityPredicate = `(
-		a.kind='cross_base'
-		OR EXISTS(SELECT 1 FROM membership m WHERE m.account_id=a.id AND m.org_id=o.id AND m.live_slot=1 AND m.started_at<=UTC_TIMESTAMP(6))
-		OR EXISTS(SELECT 1 FROM admin_duty d JOIN organization duty_org ON duty_org.id=d.org_id
-			WHERE d.account_id=a.id AND d.live_slot=1 AND duty_org.state='active' AND a.home_base_id=o.id AND
-			((duty_org.kind='base' AND duty_org.id=o.id) OR (duty_org.kind='department' AND duty_org.parent_id=o.id)))
-		OR EXISTS(SELECT 1 FROM live s JOIN membership m ON m.org_id=s.holder_org_id AND m.live_slot=1
-			WHERE m.account_id=a.id AND (s.kind='org_use' OR (s.kind='member_use' AND m.id=s.membership_id))))`
+// These predicates use account a, base o, effective source s and membership m.
+const BaseMember = `EXISTS(SELECT 1 FROM membership m WHERE m.account_id=a.id AND m.org_id=o.id AND m.live_slot=1 AND m.started_at<=UTC_TIMESTAMP(6))`
+const BaseDuty = `EXISTS(SELECT 1 FROM admin_duty d JOIN organization duty_org ON duty_org.id=d.org_id
+	WHERE d.account_id=a.id AND d.live_slot=1 AND duty_org.state='active' AND a.home_base_id=o.id AND
+	((duty_org.kind='base' AND duty_org.id=o.id) OR (duty_org.kind='department' AND duty_org.parent_id=o.id)))`
+const GrantedUse = `m.org_id=s.holder_org_id AND m.live_slot=1 AND (s.kind='org_use' OR (s.kind='member_use' AND m.id=s.membership_id))`
+const RegistrationAvailable = `r.state='active' AND r.credential_expires_at>UTC_TIMESTAMP(6)
+	AND (r.close_at IS NULL OR r.close_at>UTC_TIMESTAMP(6)) AND o.state='active'`
+
+const EligibilityPredicate = `(a.kind='cross_base' OR ` + BaseMember + ` OR ` + BaseDuty +
+	` OR EXISTS(SELECT 1 FROM live s JOIN membership m ON ` + GrantedUse + ` WHERE m.account_id=a.id))`
 
 func Eligible(ctx context.Context, tx *sql.Tx, account, registration, base uuid.UUID) (bool, error) {
 	var yes bool

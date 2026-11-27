@@ -53,7 +53,7 @@ func (p *Service) MemberPage(ctx context.Context, a session.Actor, org uuid.UUID
 	if err := checkAuditScope(ctx, tx, a, org); err != nil {
 		return page, err
 	}
-	rows, err := members(ctx, tx, a, org, anchor.After, search)
+	rows, err := members(ctx, tx, a, org, anchor.After, search, uuid.Nil)
 	if err != nil {
 		return page, err
 	}
@@ -108,12 +108,13 @@ func (p *Service) sealMemberCursor(scope string, anchor memberCursor) (string, e
 	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-func members(ctx context.Context, tx *sql.Tx, a session.Actor, org, after uuid.UUID, search string) ([]Member, error) {
+func members(ctx context.Context, tx *sql.Tx, a session.Actor, org, after uuid.UUID, search string, exact uuid.UUID) ([]Member, error) {
+	id := dbx.NullableID(exact)
 	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,m.id,a.kind FROM account a
 		LEFT JOIN membership m ON m.account_id=a.id AND m.org_id=? AND m.live_slot=1
 		WHERE a.id>? AND ((? AND ?=0x00000000000000000000000000000000) OR m.id IS NOT NULL)
-		AND (?='' OR LOCATE(?,a.display_name)>0 OR LOCATE(LOWER(?),a.login_name)>0 OR BIN_TO_UUID(a.id)=LOWER(?))
-		ORDER BY a.id LIMIT ?`, org[:], after[:], a.System, org[:], search, search, search, search, memberPageSize+1)
+		AND (? IS NULL OR a.id=?) AND (?='' OR LOCATE(?,a.display_name)>0 OR LOCATE(LOWER(?),a.login_name)>0 OR BIN_TO_UUID(a.id)=LOWER(?))
+		ORDER BY a.id LIMIT ?`, org[:], after[:], a.System, org[:], id, id, search, search, search, search, memberPageSize+1)
 	if err != nil {
 		return nil, err
 	}

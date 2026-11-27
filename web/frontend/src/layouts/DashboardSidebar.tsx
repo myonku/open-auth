@@ -36,6 +36,9 @@ export default function DashboardSidebar({
   const { t } = useTranslation('navigation');
 
   const { pathname } = useLocation();
+  const selectedPage = navigation.flatMap((group) => group.items)
+    .filter((item) => matchPath({ path: item.path, end: item.path === '/' }, pathname))
+    .sort((a, b) => b.path.length - a.path.length)[0]?.path;
 
   const activeGroup = navigation.flatMap((group) => group.items)
     .find((item) => item.children?.some((child) => matchPath(child.path, pathname)));
@@ -156,7 +159,7 @@ export default function DashboardSidebar({
             {navigation.map((group, index) => (
               <React.Fragment key={group.id}>
                 {index > 0 && <DashboardSidebarDividerItem />}
-                <DashboardSidebarHeaderItem>{group.id === 'public' ? BRAND_NAME : t('groups.workspace')}</DashboardSidebarHeaderItem>
+                <DashboardSidebarHeaderItem>{group.id === 'public' ? BRAND_NAME : t(`groups.${group.id}`)}</DashboardSidebarHeaderItem>
                 {group.items.map((item) => (
                   <DashboardSidebarPageItem
                     key={item.path}
@@ -164,7 +167,7 @@ export default function DashboardSidebar({
                     title={t(item.titleKey)}
                     icon={item.icon}
                     href={item.path}
-                    selected={item.children ? activeGroup?.path === item.path : !!matchPath(item.path, pathname)}
+                    selected={item.children ? activeGroup?.path === item.path : selectedPage === item.path}
                     expanded={expandedItems[item.path] ?? activeGroup?.path === item.path}
                     nestedNavigation={item.children && (
                       <List dense sx={{ padding: 0, my: 1, pl: mini ? 0 : 1, minWidth: 240 }}>
@@ -188,7 +191,7 @@ export default function DashboardSidebar({
         </Box>
       </React.Fragment>
     ),
-    [mini, hasDrawerTransitions, isFullyExpanded, expandedItems, pathname, navigation, activeGroup?.path, t],
+    [mini, hasDrawerTransitions, isFullyExpanded, expandedItems, pathname, navigation, activeGroup?.path, selectedPage, t],
   );
 
   const getDrawerSharedSx = React.useCallback(

@@ -28,7 +28,7 @@ export default function ProfileSection() {
     notifications.show(t('common:feedback.staleRecord'), { severity: 'warning', autoHideDuration: 4500 });
   }
   return (
-    <Resource query={query}>{(profile) => (
+    <Resource query={query} loadingShape="fields">{(profile) => (
       <Stack spacing={3}>
         <AvatarControl key={profile.version} profile={profile} onSaved={saved} onConflict={refreshConflict} />
         <MutationForm key={'name-' + profile.version} endpoint="/profile/display-name" method="PATCH" action={t('account.saveName')}

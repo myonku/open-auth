@@ -1,16 +1,13 @@
 import { createContext, useContext, useEffect, useEffectEvent, useState } from 'react';
 import { Outlet, useLocation } from 'react-router';
-import { ApiError } from '../api/client';
-import { EMPTY_ID, type Me } from '../api/management';
+import { ApiError, sessionExpiredEvent } from '../api/client';
+import { type Me } from '../api/management';
 import { useResource } from '../hooks/useResource';
 import useMailCode from '../hooks/useMailCode';
 
 interface Session {
   me: Me;
-  organization: string;
-  manager: boolean;
   emailCode: string;
-  selectOrganization: (id: string) => void;
   reload: () => void;
 }
 
@@ -36,7 +33,7 @@ export function PlatformSession() {
   const { pathname } = useLocation();
   const current = useResource<Me>('/management/me');
   const emailCode = useMailCode(pathname === '/credentials/email');
-  const [selection, setSelection] = useState<{ account: string; organization: string }>();
+  const [expired, setExpired] = useState(false);
   const me = current.data;
 
   const recheckSession = useEffectEvent(() => {
@@ -45,19 +42,26 @@ export function PlatformSession() {
   useEffect(() => {
     recheckSession();
   }, [pathname]);
+  useEffect(() => {
+    const recheck = () => recheckSession();
+    const expire = () => setExpired(true);
+    window.addEventListener('focus', recheck);
+    window.addEventListener(sessionExpiredEvent, expire);
+    return () => {
+      window.removeEventListener('focus', recheck);
+      window.removeEventListener(sessionExpiredEvent, expire);
+    };
+  }, []);
 
   let state: SessionState = { status: 'checking' };
-  if (me) {
-    const selectedOrganization = selection?.account === me.id ? selection.organization : undefined;
-    const activeOrganization = me.duties.find((duty) => duty.organization_id === selectedOrganization) ?? me.duties[0];
+  if (expired) {
+    state = { status: 'anonymous' };
+  } else if (me) {
     state = {
       status: 'authenticated',
       session: {
         me,
         emailCode,
-        organization: activeOrganization?.organization_id ?? EMPTY_ID,
-        manager: me.system_admin || me.duties.length > 0,
-        selectOrganization: (id) => setSelection({ account: me.id, organization: id }),
         reload: current.reload,
       },
     };

@@ -31,10 +31,19 @@ func (f *Pages) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	for _, path := range []string{
 		"/{$}", "/onboarding", "/onboarding/guide", "/onboarding/protocol",
-		"/account", "/organizations", "/approvals", "/applications", "/audit", "/register",
+		"/register",
 		"/credentials/action", "/credentials/recovery", "/credentials/password", "/credentials/email", "/credentials/email-confirm",
 	} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) { f.render(w, nil, http.StatusOK) })
+	}
+	for _, route := range consolePages {
+		mux.HandleFunc("GET "+route.pattern, func(w http.ResponseWriter, r *http.Request) {
+			if !matchPage(route.pattern, strings.Split(r.URL.Path, "/")) {
+				http.NotFound(w, r)
+				return
+			}
+			f.render(w, nil, http.StatusOK)
+		})
 	}
 }
 

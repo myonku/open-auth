@@ -1,15 +1,16 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Link, matchRoutes, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
+import { BrowserRouter, Link, matchPath, matchRoutes, Navigate, Outlet, Route, Routes, useLocation } from 'react-router';
 import LoginRounded from '@mui/icons-material/LoginRounded';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import IconButton from '@mui/material/IconButton';
-import LinearProgress from '@mui/material/LinearProgress';
 import Tooltip from '@mui/material/Tooltip';
 import { useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTranslation } from 'react-i18next';
 import { Failure } from '../components/common/Feedback';
+import { PageSkeleton } from '../components/common/PageContainer';
+import { WorkspaceLinksSkeleton } from '../components/common/WorkspaceLinks';
 import { pageMeta } from '../config/pageMeta';
 import DashboardTheme from '../theme/dashboard/DashboardTheme';
 import AccountMenu from '../layouts/AccountMenu';
@@ -22,14 +23,22 @@ import { ChangePassword, ConfirmEmail, ManageEmail, Recovery, RedeemCredential }
 import Overview from '../views/public/Overview';
 import Onboarding from '../views/public/Onboarding';
 import { PlatformSession, useSession, useSessionState } from './session';
+import { OrganizationPicker, OrganizationWorkspace, SystemWorkspace } from './workspaces';
+import { loginDestination } from './loginDestination';
 
 const Register = lazy(() => import('../views/auth/Register'));
 const IntegrationDocument = lazy(() => import('../views/public/IntegrationDocument'));
 const Account = lazy(() => import('../views/management/Account'));
+const OrganizationBrowser = lazy(() => import('../views/management/OrganizationBrowser'));
+const PersonalApplications = lazy(() => import('../views/management/PersonalApplications'));
 const Approvals = lazy(() => import('../views/management/Approvals'));
+const SystemHome = lazy(() => import('../views/management/SystemHome'));
 const Organizations = lazy(() => import('../views/management/Organizations'));
+const Members = lazy(() => import('../views/management/Members'));
+const Duties = lazy(() => import('../views/management/Duties'));
 const Applications = lazy(() => import('../views/management/Applications'));
 const Audit = lazy(() => import('../views/management/Audit'));
+const Legacy = lazy(() => import('./legacy'));
 
 const publicDashboardPages = [
   { path: '/', element: <Overview /> },
@@ -48,11 +57,16 @@ function Dashboard() {
   const session = state.status === 'authenticated' ? state.session : undefined;
   if (!publicPage && !session) return <RequireSession />;
 
+  const acting = matchPath('/orgs/:actingOrgId/*', pathname)?.params.actingOrgId?.toLowerCase();
+  const authorized = session?.me.duties.some((duty) => duty.organization_id === acting);
+  const navigation = dashboardNavigation(session?.me, authorized ? acting : undefined, state.status === 'anonymous');
+  const scope = authorized ? 'organization' : session?.me.system_admin && matchPath('/system/*', pathname) ? 'system' : undefined;
+  const systemLinks = matchPath('/system', pathname) ? navigation.find((group) => group.id === 'system')?.items : undefined;
   const signIn = t('actions.signIn');
   const signInAvailable = state.status === 'anonymous' || state.status === 'unavailable';
   return (
     <DashboardTheme>
-      <DashboardLayout navigation={dashboardNavigation(session?.manager, state.status === 'anonymous')}
+      <DashboardLayout navigation={navigation}
         actions={session ? <AccountMenu /> : signInAvailable && (wide ? (
           <Button href="/platform/login" variant="contained" size="small">{signIn}</Button>
         ) : (
@@ -60,9 +74,11 @@ function Dashboard() {
             <IconButton aria-label={signIn} href="/platform/login" size="small"><LoginRounded /></IconButton>
           </Tooltip>
         ))}>
-        <Suspense fallback={<LinearProgress aria-label={t('feedback.loadingPage')} />}>
+        <Suspense fallback={<PageSkeleton label={t('feedback.loadingPage')} scope={scope}>
+          {systemLinks && <WorkspaceLinksSkeleton count={systemLinks.length} />}
+        </PageSkeleton>}>
           {pathname === '/' && hash === '#onboarding' ? <Navigate to="/onboarding" replace /> : (
-            <Outlet key={session && !publicPage ? session.me.id + ':' + session.organization : undefined} />
+            <Outlet key={session && !publicPage ? session.me.id : undefined} />
           )}
         </Suspense>
       </DashboardLayout>
@@ -72,16 +88,16 @@ function Dashboard() {
 
 function RequireSession() {
   const { t } = useTranslation(['auth', 'common']);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const state = useSessionState();
   if (state.status === 'authenticated') return <Outlet key={state.session.me.id} />;
-  if (state.status === 'checking') return <LinearProgress aria-label={t('session.verifying')} />;
+  if (state.status === 'checking') return <PageSkeleton label={t('session.verifying')} />;
   if (state.status === 'unavailable') {
     return <AuthLayout title={t('session.unavailable')}><Failure error={state.error} retry={state.retry} /></AuthLayout>;
   }
 
   const credentials = pathname.startsWith('/credentials/');
-  const target = credentials ? '/account' : pathname;
+  const target = credentials ? '/account' : loginDestination(pathname, search);
   return (
     <AuthLayout title={t('session.signInRequired')}
       footer={<Button component={Link} to="/" variant="outlined" fullWidth>{t('common:actions.backToOverview')}</Button>}>
@@ -89,13 +105,6 @@ function RequireSession() {
       <Button href={'/platform/login?return=' + encodeURIComponent(target)} variant="contained" fullWidth>{t('common:actions.signIn')}</Button>
     </AuthLayout>
   );
-}
-
-function RequireManager() {
-  const { t } = useTranslation('auth');
-  const session = useSession();
-  if (!session.manager) return <Alert severity="warning">{t('session.noManagementDuty')}</Alert>;
-  return <Outlet />;
 }
 
 function PrivateCredential({ email }: { email?: boolean }) {
@@ -119,18 +128,51 @@ export default function AppRoutes() {
 
   return (
     <BrowserRouter>
-      <Suspense fallback={<LinearProgress aria-label={t('feedback.loadingPage')} />}>
+      <Suspense fallback={<PageSkeleton label={t('feedback.loadingPage')} />}>
         <Routes>
           <Route element={<PlatformSession />}>
             <Route element={<Dashboard />}>
               {publicDashboardPages.map(({ path, element }) => <Route key={path} path={path} element={element} />)}
               <Route path="account" element={<Account />} />
-              <Route path="approvals" element={<Approvals />} />
-              <Route element={<RequireManager />}>
-                <Route path="organizations" element={<Organizations />} />
-                <Route path="applications" element={<Applications />} />
+              <Route path="account/requests/:requestId?" element={<Approvals />} />
+              <Route path="account/organizations/:orgId?">
+                <Route index element={<OrganizationBrowser />} />
+                <Route path="members" element={<OrganizationBrowser />} />
+              </Route>
+              <Route path="account/applications" element={<PersonalApplications />} />
+              <Route path="orgs" element={<OrganizationPicker />} />
+              <Route path="orgs/:actingOrgId" element={<OrganizationWorkspace />}>
+                <Route index element={<Organizations />} />
+                <Route path="children/:childOrgId" element={<Organizations />} />
+                <Route path="members/:accountId?" element={<Members />} />
+                <Route path="duties" element={<Duties />} />
+                <Route path="approvals" element={<Approvals />} />
+                <Route path="approvals/:requestId/:side" element={<Approvals />} />
+                <Route path="grants/:registrationId?">
+                  <Route index element={<Applications />} />
+                  <Route path="sources/:sourceId" element={<Applications />} />
+                </Route>
                 <Route path="audit" element={<Audit />} />
               </Route>
+              <Route path="system" element={<SystemWorkspace />}>
+                <Route index element={<SystemHome />} />
+                <Route path="organizations/:orgId?">
+                  <Route index element={<Organizations />} />
+                  <Route path="members/:accountId?" element={<Members />} />
+                  <Route path="duties" element={<Duties />} />
+                </Route>
+                <Route path="accounts/:accountId?" element={<Members />} />
+                <Route path="approvals" element={<Approvals />} />
+                <Route path="approvals/:requestId/:side" element={<Approvals />} />
+                <Route path="registrations/:registrationId?">
+                  <Route index element={<Applications />} />
+                  <Route path="sources/:sourceId" element={<Applications />} />
+                </Route>
+                <Route path="audit" element={<Audit />} />
+              </Route>
+              {(['organizations', 'applications', 'approvals', 'audit'] as const).map((page) => (
+                <Route key={page} path={page} element={<Legacy page={page} />} />
+              ))}
             </Route>
             <Route path="register" element={<Register />} />
             <Route path="credentials/recovery" element={<Recovery />} />

@@ -6,6 +6,7 @@ export default {
   actions: {
     signIn: '登录',
     goToSignIn: '前往登录',
+    back: '返回',
     backToOverview: '返回平台概览',
     backToAccount: '返回个人中心',
     close: '关闭',
@@ -41,6 +42,7 @@ export default {
   feedback: {
     loading: '正在加载',
     loadingPage: '正在加载页面',
+    recordUnavailable: '当前范围内找不到这条记录。',
     processing: '正在处理…',
     receiptPending: '提交结果待确认。可按原操作查询回执。',
     retryPending: '提交结果待确认。可按原请求重试。',

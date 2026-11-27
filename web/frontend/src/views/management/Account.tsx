@@ -1,137 +1,171 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
+import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
-import Chip from '@mui/material/Chip';
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { type Organization, type Relation, type RosterPage } from '../../api/management';
+import { EMPTY_ID, type DirectoryNode, type Organization, type Relation, type RosterPage } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { Resource } from '../../components/common/Feedback';
 import ActionDialog from '../../components/common/ActionDialog';
 import PageContainer from '../../components/common/PageContainer';
 import Section from '../../components/common/Section';
+import StatusChip from '../../components/common/StatusChip';
 import Field from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
-import { noneOrId, option, ReasonField } from '../../components/forms/managementFields';
-import useNotifications from '../../hooks/useNotifications/useNotifications';
+import { noneOrId, option, NoteField } from '../../components/forms/managementFields';
 import { useResource } from '../../hooks/useResource';
 import { useSession } from '../../router/session';
 import ProfileSection from './ProfileSection';
 
 export default function Account() {
   const { t } = useTranslation(['management', 'common', 'navigation', 'auth']);
-  const label = useDomainLabel();
   const { me } = useSession();
   const title = t('navigation:pages.account');
   const [roster, setRoster] = useState<Relation>();
+  const base = useResource<DirectoryNode[]>(me.base_id === EMPTY_ID ? null : '/management/directory/' + me.base_id + '/path');
 
   return (
     <PageContainer title={title} breadcrumbs={[{ title }]}>
-      <Stack spacing={2}>
-        <Section title={t('account.profile')}>
-          <Typography color="text.secondary">{t('account.loginName', { loginName: me.login_name })}</Typography>
-          <Stack direction="row" spacing={1}>
-            <Chip size="small" label={label(me.state)} />
-            {me.frozen && <Chip size="small" color="warning" label={label('frozen')} />}
-          </Stack>
-          <ProfileSection />
-        </Section>
-        <Section title={t('account.security')}>
-          <Typography>{me.email || t('account.unboundEmail')}</Typography>
-          {!me.system_admin && (
-            <Stack direction="row" spacing={1}>
-              <Button component={Link} to="/credentials/password" variant="outlined">{t('auth:credentials.changePassword.title')}</Button>
-              <Button component={Link} to="/credentials/email" variant="outlined">{t('auth:credentials.manageEmail.title')}</Button>
-            </Stack>
-          )}
-        </Section>
+      <Box sx={{ display: 'grid', alignItems: 'start', gap: 2, gridTemplateColumns: {
+        xs: 'minmax(0, 1fr)', lg: me.system_admin ? 'minmax(0, 1fr)' : 'minmax(0, 3fr) minmax(0, 2fr)',
+      } }}>
+        <Stack spacing={2}>
+          <Section title={t('account.profile')} action={<Stack direction="row" spacing={0.5}>
+            <StatusChip state={me.state} />{me.frozen && <StatusChip state="frozen" />}
+          </Stack>}>
+            <Typography color="text.secondary">{t('account.loginName', { loginName: me.login_name })}</Typography>
+            <ProfileSection />
+          </Section>
+          <Section title={t('account.security')}>
+            <Typography sx={{ overflowWrap: 'anywhere' }}>{me.email || t('account.unboundEmail')}</Typography>
+            {!me.system_admin && (
+              <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 1 }}>
+                <Button component={Link} to="/credentials/password" variant="outlined">{t('auth:credentials.changePassword.title')}</Button>
+                <Button component={Link} to="/credentials/email" variant="outlined">{t('auth:credentials.manageEmail.title')}</Button>
+              </Stack>
+            )}
+          </Section>
+        </Stack>
         {!me.system_admin && (
-          <>
-            <Section title={t('account.relations.title')}>
-              {me.memberships.length || me.duties.length ? (
-                <List disablePadding dense>
-                  {me.memberships.map((relation) => (
-                    <ListItem key={relation.id} secondaryAction={
-                      <Button size="small" aria-label={t('account.roster.title', { organization: relation.name })}
-                        onClick={() => setRoster(relation)}>{t('account.roster.open')}</Button>
-                    }>
-                      <ListItemText primary={relation.name} secondary={t('account.relations.member')} />
-                    </ListItem>
-                  ))}
-                  {me.duties.map((relation) => <ListItem key={relation.id}><ListItemText primary={relation.name} secondary={t('account.relations.administrator')} /></ListItem>)}
-                </List>
-              ) : <Alert severity="info">{t('account.relations.empty')}</Alert>}
+          <Stack spacing={2}>
+            <Section title={t('workspace.base')}>
+              {me.base_id === EMPTY_ID ? <Typography>{t('workspace.noBase')}</Typography> : (
+                <Resource query={base}>{(path) => <Button component={Link} to={'/account/organizations/' + me.base_id}
+                  sx={{ alignSelf: 'flex-start' }}>{path[0]?.name ?? me.base_id}</Button>}</Resource>
+              )}
             </Section>
-            <MembershipRequest />
-          </>
+            <Section title={t('workspace.membershipSummary')}>
+              <Relations relations={me.memberships} onRoster={setRoster} />
+            </Section>
+            <Section title={t('workspace.dutySummary')}>
+              <Relations relations={me.duties} />
+            </Section>
+            <Button component={Link} to="/account/requests" variant="outlined" sx={{ alignSelf: 'flex-start' }}>
+              {t('navigation:pages.personalRequests')}
+            </Button>
+          </Stack>
         )}
-      </Stack>
-      {roster && <OrganizationRoster key={roster.organization_id} relation={roster} onClose={() => setRoster(undefined)} />}
+      </Box>
+      {roster && me.memberships.some((relation) => relation.id === roster.id) && (
+        <ActionDialog title={t('account.roster.title', { organization: roster.name })} onClose={() => setRoster(undefined)}>
+          <OrganizationRoster key={roster.organization_id} organization={roster.organization_id} />
+        </ActionDialog>
+      )}
     </PageContainer>
   );
 }
 
-function OrganizationRoster({ relation, onClose }: { relation: Relation; onClose: () => void }) {
+function Relations({ relations, onRoster }: { relations: Relation[]; onRoster?: (relation: Relation) => void }) {
+  const { t } = useTranslation('management');
+  if (!relations.length) return <Typography>{t(onRoster ? 'workspace.noMemberships' : 'workspace.noDuties')}</Typography>;
+  return (
+    <List disablePadding dense>
+      {relations.map((relation) => (
+        <ListItem key={relation.id} disableGutters divider sx={{ flexWrap: 'wrap', gap: 1 }}>
+          <ListItemText primary={relation.name} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} />
+          <Button component={Link} to={'/account/organizations/' + relation.organization_id} size="small">{t('workspace.openTree')}</Button>
+          {onRoster && <Button size="small" aria-label={t('account.roster.title', { organization: relation.name })}
+            onClick={() => onRoster(relation)}>{t('account.roster.open')}</Button>}
+        </ListItem>
+      ))}
+    </List>
+  );
+}
+
+export function OrganizationRoster({ organization }: { organization: string }) {
   const { t } = useTranslation(['management', 'common']);
-  const label = useDomainLabel();
+  const listRegion = useRef<HTMLDivElement>(null);
   const [cursors, setCursors] = useState(['']);
   const params = new URLSearchParams({ cursor: cursors.at(-1) ?? '' });
-  const query = useResource<RosterPage>('/management/me/organizations/' + relation.organization_id + '/members?' + params);
+  const query = useResource<RosterPage>('/management/me/organizations/' + organization + '/members?' + params);
 
   return (
-    <ActionDialog title={t('account.roster.title', { organization: relation.name })} onClose={onClose}>
-      <Stack spacing={1}>
-        <Resource query={query}>
+      <Stack ref={listRegion} tabIndex={-1} spacing={1}>
+        <Resource query={query} loadingShape="fields">
           {(page) => page.data.length ? (
-            <List disablePadding dense>
-              {page.data.map((member) => (
-                <ListItem key={member.id} disableGutters divider sx={{ gap: 1 }}>
-                  <ListItemText primary={member.display_name} secondary={member.email}
-                    sx={{ overflowWrap: 'anywhere' }} />
-                  <Chip label={label(member.state)} size="small" />
-                </ListItem>
-              ))}
-            </List>
+            <TableContainer sx={{ maxHeight: 'min(55dvh, 28rem)' }}>
+              <Table size="small" stickyHeader sx={{ tableLayout: 'fixed', '& th, & td': { px: { xs: 0.75, sm: 1.25 }, overflowWrap: 'anywhere' } }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell scope="col" sx={{ width: '34%' }}>{t('common:fields.displayName')}</TableCell>
+                    <TableCell scope="col">{t('account.roster.verifiedEmail')}</TableCell>
+                    <TableCell scope="col" align="right" sx={{ width: '5.25rem' }}>{t('fields.state')}</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {page.data.map((member) => <TableRow key={member.id}>
+                    <TableCell component="th" scope="row">{member.display_name}</TableCell>
+                    <TableCell>{member.email || '—'}</TableCell>
+                    <TableCell align="right"><StatusChip state={member.state} /></TableCell>
+                  </TableRow>)}
+                </TableBody>
+              </Table>
+            </TableContainer>
           ) : <Alert severity="info">{t('account.roster.empty')}</Alert>}
         </Resource>
         {(cursors.length > 1 || query.data?.next_cursor) && (
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
             <Button disabled={cursors.length === 1 || query.loading}
-              onClick={() => setCursors((values) => values.slice(0, -1))}>{t('common:actions.previousPage')}</Button>
+              onClick={() => {
+                listRegion.current?.focus({ preventScroll: true });
+                setCursors((values) => values.slice(0, -1));
+              }}>{t('common:actions.previousPage')}</Button>
             <Button disabled={!query.data?.next_cursor || query.loading} onClick={() => {
               const cursor = query.data?.next_cursor;
-              if (cursor) setCursors((values) => [...values, cursor]);
+              if (cursor) {
+                listRegion.current?.focus({ preventScroll: true });
+                setCursors((values) => [...values, cursor]);
+              }
             }}>{t('common:actions.nextPage')}</Button>
           </Stack>
         )}
       </Stack>
-    </ActionDialog>
   );
 }
 
-function MembershipRequest() {
+export function MembershipRequest({ onSuccess }: { onSuccess: (id: string) => void }) {
   const { t } = useTranslation(['management', 'common']);
   const label = useDomainLabel();
   const { me } = useSession();
   const directory = useResource<Organization[]>('/management/directory');
   const [kind, setKind] = useState('join');
-  const [submitted, setSubmitted] = useState(false);
   const member = kind === 'transfer' || kind === 'leave';
   const target = kind === 'join' || kind === 'transfer';
 
   return (
-    <Section title={t('account.request.title')}>
-      {submitted && (
-        <Alert severity="success"
-          action={<Button component={Link} to="/approvals" color="inherit" size="small">{t('account.request.viewProgress')}</Button>}>
-          {t('account.request.submitted')}
-        </Alert>
-      )}
+    <Stack spacing={2}>
       <Field label={t('fields.requestType')} select value={kind} onChange={(event) => setKind(event.target.value)}>
         {['join', 'transfer', 'leave', 'resign'].map((type) => option(type, label(type)))}
       </Field>
@@ -139,7 +173,7 @@ function MembershipRequest() {
         {(organizations) => (
           <MutationForm key={kind} endpoint="/management/membership-requests" action={t('common:actions.submitApplication')} lookupReceipt
             confirm={member ? t('account.request.changeConfirm') : undefined}
-            onSuccess={() => setSubmitted(true)} fields={(data) => ({
+            onSuccess={(result) => onSuccess(result.id)} fields={(data) => ({
               kind, target_org_id: noneOrId(data, 'target'), old_membership_id: noneOrId(data, 'old'),
               duty_id: noneOrId(data, 'duty'), reason: text(data, 'reason'),
             })}>
@@ -158,10 +192,10 @@ function MembershipRequest() {
                 {me.duties.map((relation) => option(relation.id, relation.name))}
               </Field>
             )}
-            <ReasonField />
+            <NoteField />
           </MutationForm>
         )}
       </Resource>
-    </Section>
+    </Stack>
   );
 }

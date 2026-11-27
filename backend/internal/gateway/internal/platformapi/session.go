@@ -9,18 +9,18 @@ import (
 	"open-auth/internal/config"
 	"open-auth/internal/engine"
 	"open-auth/internal/gateway/internal/httpx"
+	"open-auth/internal/gateway/webui"
 )
 
 func (g routes) registerSession(register registerRoute, s config.Settings) {
 	p := g.platform
 	register("GET /platform/login", func(w http.ResponseWriter, r *http.Request) {
-		returnPath := r.URL.Query().Get("return")
-		if returnPath == "" {
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		returnPath := query.Get("return")
+		if returnPath == "" && !query.Has("return") {
 			returnPath = "/account"
 		}
-		switch returnPath {
-		case "/account", "/organizations", "/approvals", "/applications", "/audit":
-		default:
+		if err != nil || !httpx.ValidForm(query, "return") || !webui.ValidReturnPath(returnPath) {
 			httpx.Error(w, http.StatusBadRequest, "INVALID_RETURN_PATH")
 			return
 		}

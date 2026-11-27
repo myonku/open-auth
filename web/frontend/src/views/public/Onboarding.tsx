@@ -29,7 +29,7 @@ export default function Onboarding() {
   const title = t('navigation:pages.onboarding');
 
   return (
-    <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.overview'), path: '/' }, { title }]}>
+    <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.overview'), path: '/' }, { title }]} onRefresh={directory.reload}>
       <Stack spacing={2}>
         <Section title={t('onboarding.flow')}>
           <Stepper orientation="vertical" activeStep={0} nonLinear>
@@ -42,14 +42,14 @@ export default function Onboarding() {
           </Stepper>
         </Section>
         <Section title={t('onboarding.documents.title')}>
-          <Resource query={directory}>{(data) => {
+          <Resource query={directory} loadingShape="fields">{(data) => {
             const entries = Object.values(documents).flatMap((document) => {
               const match = data.documents.find((entry) => entry.path === '/v1' + document.path);
               return match ? [{ ...document, title: match.title }] : [];
             });
             return (
               <Stack spacing={1}>
-                <div><Chip size="small" variant="outlined"
+                <div><Chip size="small" variant="outlined" color="info"
                   label={data.status === 'draft' ? t('onboarding.documents.draftVersion', { version: data.version }) : data.version} /></div>
                 {entries.length ? (
                   <List disablePadding>

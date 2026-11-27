@@ -1,11 +1,14 @@
+import { useEffect, useRef } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useTranslation } from 'react-i18next';
+import { Link, useLocation } from 'react-router';
 import type { Result } from '../../api/management';
 import Field from '../forms/Field';
 import ActionDialog from './ActionDialog';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
+import { useWorkspace } from '../../router/workspaceContext';
 
 const fields = [
   ['login_name', 'common:fields.loginName'],
@@ -17,6 +20,12 @@ const fields = [
 export default function ResultDialog({ result, onClose }: { result: Result; onClose: () => void }) {
   const { t } = useTranslation(['management', 'common', 'auth']);
   const notifications = useNotifications();
+  const workspace = useWorkspace();
+  const { pathname } = useLocation();
+  const openedOn = useRef(pathname);
+  useEffect(() => {
+    if (pathname !== openedOn.current) onClose();
+  }, [pathname, onClose]);
   const hasSecret = Boolean(result.action_code || result.client_secret || result.application_credential);
   const pending = result.state === 'mail_pending' || result.state === 'pending';
   async function copy(value: string) {
@@ -27,6 +36,7 @@ export default function ResultDialog({ result, onClose }: { result: Result; onCl
       notifications.show(t('receipt.copyFailed'), { severity: 'warning', autoHideDuration: 3500 });
     }
   }
+  if (pathname !== openedOn.current) return null;
   return (
     <ActionDialog title={t('receipt.title')} onClose={onClose}>
       <Stack spacing={2}>
@@ -44,6 +54,11 @@ export default function ResultDialog({ result, onClose }: { result: Result; onCl
               onClick={() => void copy(result[name]!)}>{t('receipt.copy')}</Button>}
           </Stack>
         ))}
+        {result.operation_id && workspace.kind !== 'personal' && (
+          <Button component={Link} to={workspace.root + '/audit?operation=' + result.operation_id} onClick={onClose}>
+            {t('audit.openOperation')}
+          </Button>
+        )}
       </Stack>
     </ActionDialog>
   );

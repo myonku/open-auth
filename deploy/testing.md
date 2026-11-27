@@ -19,6 +19,21 @@ M3 验收用例位于 [应用交付与生命周期](../backend/internal/gateway/
 
 [P-03 验收用例](../backend/internal/gateway/acceptance/cross_base_test.go)覆盖基线 5 到 6 升级、两个基地上的准入与冻结、当面重置、平台会话拒绝，以及直属成员名单的字段、分页和退出。
 
+## 控制台自动化浏览器验收
+
+从仓库根目录运行。测试用新的 MySQL 隔离库和真实 Go 网关提供生产 `dist`，由浏览器走同源 OIDC、Cookie 和 CSRF。第一种方式使用 Playwright 自带的 Chromium。
+
+```powershell
+npm --prefix web/frontend ci
+npm --prefix web/frontend run build
+npm --prefix web/frontend exec -- playwright install chromium
+./scripts/dev/test-integration.ps1 -ConsoleBrowser
+```
+
+也可传 `-ChromiumExecutable` 使用已安装的 Chrome。需要查看布局时传 `-EvidenceDirectory` 指向绝对目录，输出分别覆盖桌面、390px 窄屏和 320px 深色场景。测试凭据经夹具进程标准输入传给浏览器，失败截图遮盖密码和一次性结果控件。
+
+夹具建立两个基地、兼任管理员、多关系成员、超过一页的直属名单和超过 250 个节点的目录分支。 [Go 夹具与接口断言](../backend/internal/gateway/acceptance/console_test.go) · [浏览器步骤](../web/frontend/scripts/p04-console.mjs) · [控制台用例矩阵](../.docs/archive/2026-11-27/P-04-控制台页面重组与只读展示设计.md#6-验收规则)
+
 ## 一次性浏览器实操
 
 1. 在根目录运行 `./scripts/dev/setup.ps1 -EnvFile .env.acceptance.local -PrepareOnly`。该文件与开发配置分别生成自己的管理员材料和密钥。

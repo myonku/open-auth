@@ -4,7 +4,7 @@ import { typographyClasses } from '@mui/material/Typography';
 import { buttonBaseClasses } from '@mui/material/ButtonBase';
 import { chipClasses } from '@mui/material/Chip';
 import { iconButtonClasses } from '@mui/material/IconButton';
-import { gray, red, green } from '../themePrimitives';
+import { brand, gray, green, orange, red } from '../themePrimitives';
 
 /* eslint-disable import/prefer-default-export */
 export const dataDisplayCustomizations: Components<Theme> = {
@@ -170,6 +170,32 @@ export const dataDisplayCustomizations: Components<Theme> = {
                 [`& .${chipClasses.icon}`]: {
                   color: red[300],
                 },
+              }),
+            },
+          },
+          {
+            props: { color: 'warning' },
+            style: {
+              color: orange[800],
+              borderColor: orange[300],
+              backgroundColor: orange[50],
+              ...theme.applyStyles('dark', {
+                color: orange[200],
+                borderColor: orange[800],
+                backgroundColor: orange[900],
+              }),
+            },
+          },
+          {
+            props: { color: 'info' },
+            style: {
+              color: brand[700],
+              borderColor: brand[200],
+              backgroundColor: brand[50],
+              ...theme.applyStyles('dark', {
+                color: brand[200],
+                borderColor: brand[700],
+                backgroundColor: brand[900],
               }),
             },
           },

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -18,47 +18,53 @@ interface MutationFormProps {
   onConflict?: () => void;
   lookupReceipt?: boolean;
   confirm?: string;
+  disabled?: boolean;
 }
 
 export default function MutationForm({
-  endpoint, method = 'POST', fields, children, action, onSuccess, onConflict, lookupReceipt, confirm,
+  endpoint, method = 'POST', fields, children, action, onSuccess, onConflict, lookupReceipt, confirm, disabled,
 }: MutationFormProps) {
   const { t } = useTranslation('common');
   const dialogs = useDialogs();
-  const inFlight = useRef(false);
+  const inFlight = useRef<AbortController | null>(null);
   const pending = useRef<{ key: string; data: object } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>();
   const [uncertain, setUncertain] = useState(false);
+  useEffect(() => () => inFlight.current?.abort(), []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current) return;
+    if (inFlight.current || (disabled && !uncertain)) return;
 
-    inFlight.current = true;
+    const controller = new AbortController();
+    inFlight.current = controller;
     const form = event.currentTarget;
     setBusy(true);
     try {
       if (!pending.current && confirm && !await dialogs.confirm(confirm, { title: action })) return;
+      if (controller.signal.aborted) return;
 
       setError(undefined);
       let result: Result | undefined;
       if (lookupReceipt && pending.current) {
         try {
-          result = await get<Result>('/management/operations/by-key/' + encodeURIComponent(pending.current.key));
+          result = await get<Result>('/management/operations/by-key/' + encodeURIComponent(pending.current.key), controller.signal);
         } catch (failure) {
           if (!(failure instanceof ApiError) || failure.status !== 404) throw failure;
         }
       }
       if (!result) {
         pending.current ??= { key: crypto.randomUUID(), data: fields(new FormData(form)) };
-        result = await write<Result>(method, endpoint, pending.current.data, pending.current.key);
+        result = await write<Result>(method, endpoint, pending.current.data, pending.current.key, controller.signal);
       }
+      if (controller.signal.aborted) return;
       pending.current = null;
       setUncertain(false);
       form.reset();
       onSuccess(result);
     } catch (failure) {
+      if (controller.signal.aborted) return;
       if (!(failure instanceof ApiError) || failure.status >= 500) {
         setUncertain(Boolean(pending.current));
         setError(failure);
@@ -69,8 +75,8 @@ export default function MutationForm({
         if (failure.status === 409) onConflict?.();
       }
     } finally {
-      inFlight.current = false;
-      setBusy(false);
+      inFlight.current = null;
+      if (!controller.signal.aborted) setBusy(false);
     }
   }
 
@@ -85,7 +91,7 @@ export default function MutationForm({
       <div inert={busy || uncertain}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{children}</Box>
       </div>
-      <Button fullWidth variant="contained" type="submit" disabled={busy}>
+      <Button fullWidth variant="contained" type="submit" disabled={busy || (disabled && !uncertain)}>
         {busy ? t('feedback.processing') : uncertain ? t(lookupReceipt ? 'feedback.checkReceipt' : 'feedback.retrySubmit') : action}
       </Button>
     </Box>

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: OpenAuth
-  version: 0.3.2
+  version: 0.4.0
   description: 平台接口、OpenID Connect 和应用准入。登录回调路径以部署配置为准。
 paths:
   /.well-known/openid-configuration:
@@ -245,7 +245,10 @@ paths:
     get:
       summary: "发起有状态的平台登录"
       parameters:
-        - {"name": "return", "in": "query", "schema": {"enum": ["/account", "/organizations", "/approvals", "/applications"]}}
+        - name: return
+          in: query
+          description: 同源控制台页面白名单，包括个人、组织、系统工作区的详情及旧入口。按页面校验 UUID、审批侧和查询字段，登录完成后重新核验记录权限。
+          schema: { type: string, minLength: 1, maxLength: 1024, default: /account }
       responses:
         '303': {"description": "设置登录事务 Cookie 并跳转到 OIDC 授权"}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -305,6 +308,40 @@ paths:
         '403': {"$ref": "#/components/responses/BusinessError"}
         '404': {"$ref": "#/components/responses/BusinessError"}
         '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/directory/children:
+    get:
+      summary: 分页读取启用基地或所选组织的直属下级
+      description: 全零或未指定父组织时返回可见的启用基地。已归属账号按归属基地读取，尚未归属的账号使用加入申请目录。游标绑定账号与分支。
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: parent_id, in: query, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200':
+          description: 当前分支一页
+          content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryPage' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/directory/{id}/path:
+    get:
+      summary: 读取可见组织从基地到目标的启用节点
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: 基地至目标的有序路径
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DirectoryNode' } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/me/applications:
+    get:
+      summary: 读取本人应用资格和登记可用性
+      description: 依据当前基地的身份规则及有效组织或个人使用来源返回资格。登记启停、凭证截止、计划注销和客户端状态决定 available。两项状态分别返回。
+      security: [{ PlatformCookie: [] }]
+      responses:
+        '200':
+          description: 具有使用资格的登记及理由
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/PersonalApplication' } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
   /v1/management/me/organizations/{id}/members:
     get:
       summary: "分页查看本人直属组织的成员"
@@ -387,18 +424,41 @@ paths:
           headers: { X-Next-Cursor: { schema: { type: string } } }
           content: { text/csv: { schema: { type: string } } }
         default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/accounts/{id}:
+    get:
+      summary: 查看当前范围内的精确账号详情
+      description: 组织范围校验有效职责及目标直属关系。系统管理可用全零范围查看全局账号。账号级管理标记使用同一履职组织核验相关职责。
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/ActingOrg' }
+      responses:
+        '200':
+          description: 账号状态、直属关系及账号级管理标记
+          content: { application/json: { schema: { $ref: '#/components/schemas/MemberDetail' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
   /v1/management/duties:
     get:
       summary: "查看组织职责"
       security: [{"PlatformCookie": []}]
       responses:
-        '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Member"}}}}}
+        '200':
+          description: 职责名单。指定目标组织时返回交接所需的职责 ID 和显示名。
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  anyOf:
+                    - { $ref: '#/components/schemas/Member' }
+                    - { $ref: '#/components/schemas/DutySummary' }
         '401': {"$ref": "#/components/responses/BusinessError"}
         '403': {"$ref": "#/components/responses/BusinessError"}
         '404': {"$ref": "#/components/responses/BusinessError"}
         '503': {"$ref": "#/components/responses/BusinessError"}
       parameters:
         - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+        - { name: target_org_id, in: query, description: 上级任免或交接时指定授权可见的直属子组织, schema: { type: string, format: uuid } }
     post:
       summary: "增任、免职或原子交接"
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
@@ -416,7 +476,8 @@ paths:
         '503': {"$ref": "#/components/responses/BusinessError"}
   /v1/management/requests:
     get:
-      summary: "读取本人申请与当前可审批步骤"
+      summary: "读取本人申请或当前工作区的审批步骤"
+      description: personal 仅返回本人发起或参与的记录，精确查询附可见审批步骤。work 按履职范围返回审批侧及 can_decide，已处理的侧可复查。
       security: [{"PlatformCookie": []}]
       responses:
         '200': {"description": "查询结果", "content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/ApprovalView"}}}}}
@@ -426,6 +487,8 @@ paths:
         '503': {"$ref": "#/components/responses/BusinessError"}
       parameters:
         - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+        - { name: view, in: query, schema: { type: string, enum: [personal, work] } }
+        - { name: request_id, in: query, schema: { type: string, format: uuid } }
   /v1/management/registrations:
     get:
       summary: "查看应用登记"
@@ -438,6 +501,7 @@ paths:
         '503': {"$ref": "#/components/responses/BusinessError"}
       parameters:
         - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+        - { name: registration_id, in: query, description: 精确定位可见登记, schema: { type: string, format: uuid } }
     post:
       summary: "登记应用并一次交付两种秘密"
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
@@ -466,6 +530,7 @@ paths:
       parameters:
         - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
         - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
+        - { name: source_id, in: query, description: 精确定位可见来源, schema: { type: string, format: uuid } }
   /v1/management/operations/{id}:
     get:
       summary: 原操作者或当前有权管理员读取脱敏回执与关联交付状态
@@ -479,6 +544,7 @@ paths:
       parameters:
         - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
         - { $ref: '#/components/parameters/ActingOrg' }
+        - { name: view, in: query, description: work 按当前工作区复核回执的审计范围, schema: { type: string, enum: [work] } }
   /v1/management/operations/by-key/{key}:
     get:
       summary: "按原幂等键查原操作者回执"
@@ -502,6 +568,18 @@ paths:
         '404': {"$ref": "#/components/responses/BusinessError"}
         '503': {"$ref": "#/components/responses/BusinessError"}
   /v1/management/organizations/{id}:
+    get:
+      summary: 查看组织详情与实际代管状态
+      description: 组织侧可查看履职组织或其有效直属子组织。系统管理可读取任意目标组织及基地的首任邀请进度。
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/ActingOrg' }
+      responses:
+        '200':
+          description: 组织记录、祖先路径和可见治理状态
+          content: { application/json: { schema: { $ref: '#/components/schemas/OrganizationDetail' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
     post:
       summary: "更名或归档组织"
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
@@ -1325,8 +1403,51 @@ components:
     ManagementProfile: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "system_admin": {"type": "boolean"}, "email": {"type": "string"}, "phone": {"type": "string"}, "base_id": {"type": "string", "format": "uuid"}, "duties": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}, "memberships": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}}}
     Relation: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}}
     Organization: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "parent_id": {"type": "string", "format": "uuid"}, "kind": {"type": "string"}, "name": {"type": "string"}, "state": {"type": "string"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}
+    OrganizationDetail:
+      allOf:
+        - { $ref: '#/components/schemas/Organization' }
+        - type: object
+          required: [path, in_custody]
+          properties:
+            path: { type: array, items: { $ref: '#/components/schemas/Organization' } }
+            in_custody: { type: boolean }
+            bootstrap:
+              type: object
+              required: [id, state]
+              properties:
+                id: { type: string, format: uuid }
+                state: { type: string }
+                candidate_accepted_at: { type: string, format: date-time }
+    DirectoryNode:
+      allOf:
+        - { $ref: '#/components/schemas/Organization' }
+        - type: object
+          required: [has_children]
+          properties:
+            has_children: { type: boolean }
+    DirectoryPage:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/DirectoryNode' } }
+        next_cursor: { type: string }
     AccountKind: {type: string, enum: [standard, cross_base]}
     Member: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "membership_id": {"type": "string", "format": "uuid"}, "kind": {"$ref": "#/components/schemas/AccountKind"}}}
+    MemberDetail:
+      allOf:
+        - { $ref: '#/components/schemas/Member' }
+        - type: object
+          required: [base_id, can_manage]
+          properties:
+            base_id: { type: string, format: uuid }
+            can_manage: { type: boolean }
+    DutySummary:
+      type: object
+      required: [id, display_name]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid, description: 职责 ID }
+        display_name: { type: string }
     RosterMember:
       type: object
       additionalProperties: false
@@ -1342,7 +1463,33 @@ components:
       properties:
         data: {type: array, maxItems: 50, items: {$ref: "#/components/schemas/RosterMember"}}
         next_cursor: {type: string}
-    ApprovalView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "target_org_id": {"type": "string", "format": "uuid"}, "kind": {"type": "string"}, "state": {"type": "string"}, "organization": {"type": "string"}, "applicant": {"type": "string"}, "reason": {"type": "string"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "side": {"type": "string"}, "step_org_id": {"type": "string", "format": "uuid"}, "can_withdraw": {"type": "boolean"}, "can_accept": {"type": "boolean"}}}
+    ApprovalView:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        target_org_id: { type: string, format: uuid }
+        kind: { type: string }
+        state: { type: string }
+        organization: { type: string }
+        applicant: { type: string }
+        reason: { type: string, description: 结果码 }
+        version: { $ref: '#/components/schemas/Sequence' }
+        side: { type: string, enum: ['', source, target, superior, system] }
+        step_org_id: { type: string, format: uuid }
+        can_withdraw: { type: boolean }
+        can_accept: { type: boolean }
+        can_decide: { type: boolean }
+        candidate_accepted_at: { type: string, format: date-time }
+        decision: { type: string, enum: [approve, reject] }
+        steps:
+          type: array
+          items:
+            type: object
+            properties:
+              side: { type: string, enum: [source, target, superior, system] }
+              organization: { type: string }
+              decision: { type: string, enum: [approve, reject] }
+              decided_at: { type: string, format: date-time }
     ApplicationView:
       type: object
       properties:
@@ -1361,7 +1508,26 @@ components:
         sync_display_name: { type: boolean }
         credential_version: { $ref: '#/components/schemas/Sequence' }
         oidc_secret_version: { $ref: '#/components/schemas/Sequence' }
-    SourceView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "registration_id": {"type": "string", "format": "uuid"}, "upstream_id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "organization": {"type": "string"}, "kind": {"type": "string"}, "active": {"type": "boolean"}}}
+    SourceView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "registration_id": {"type": "string", "format": "uuid"}, "upstream_id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "organization": {"type": "string"}, "kind": {"type": "string"}, "active": {"type": "boolean"}, "can_revoke": {"type": "boolean"}, "active_descendants": {"type": "integer", "minimum": 0, "description": "精确定位可撤销来源时的当前有效下游数"}}}
+    PersonalApplication:
+      type: object
+      required: [id, name, state, available, base_member, base_duty, sources]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        state: { type: string }
+        available: { type: boolean }
+        base_member: { type: boolean }
+        base_duty: { type: boolean }
+        sources:
+          type: array
+          items:
+            type: object
+            required: [id, kind, organization]
+            properties:
+              id: { type: string, format: uuid }
+              kind: { type: string, enum: [org_use, member_use] }
+              organization: { type: string }
     Admission:
       type: object
       required: [issuer, sub, registration_id, stream_epoch, admitted_seq, admission_ref, confirmed_at, expires_at]

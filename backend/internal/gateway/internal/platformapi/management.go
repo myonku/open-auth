@@ -3,7 +3,6 @@ package platformapi
 import (
 	"context"
 	"encoding/csv"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -34,6 +33,28 @@ func (g routes) registerManagement(register registerRoute) {
 	register("GET "+api+"/management/directory", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		respond(w, p.BaseDirectory, r.Context(), a)
 	}))
+	register("GET "+api+"/management/directory/children", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		query := r.URL.Query()
+		parent, err := httpx.QueryID(r, "parent_id")
+		if err != nil || !httpx.ValidForm(query, "parent_id", "cursor") {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
+		}
+		out, err := p.DirectoryChildren(r.Context(), a, parent, query.Get("cursor"))
+		reply(w, out, err, http.StatusOK)
+	}))
+	register("GET "+api+"/management/directory/{id}/path", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil || id == uuid.Nil {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
+		}
+		out, err := p.DirectoryPath(r.Context(), a, id)
+		reply(w, out, err, http.StatusOK)
+	}))
+	register("GET "+api+"/management/me/applications", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		respond(w, p.Applications.PersonalApplications, r.Context(), a)
+	}))
 	register("GET "+api+"/management/organizations", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		org, err := httpx.QueryID(r, "acting_org_id")
 		if err != nil {
@@ -51,6 +72,26 @@ func (g routes) registerManagement(register registerRoute) {
 			return
 		}
 		out, err := p.MemberPage(r.Context(), a, org, r.URL.Query().Get("cursor"), r.URL.Query().Get("q"), false)
+		reply(w, out, err, http.StatusOK)
+	}))
+	register("GET "+api+"/management/accounts/{id}", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		org, scopeErr := httpx.QueryID(r, "acting_org_id")
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil || scopeErr != nil || id == uuid.Nil {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
+		}
+		out, err := p.MemberDetail(r.Context(), a, org, id)
+		reply(w, out, err, http.StatusOK)
+	}))
+	register("GET "+api+"/management/organizations/{id}", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		org, scopeErr := httpx.QueryID(r, "acting_org_id")
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil || scopeErr != nil || id == uuid.Nil {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
+		}
+		out, err := p.OrganizationDetail(r.Context(), a, org, id)
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("GET "+api+"/management/accounts/export", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
@@ -81,10 +122,17 @@ func (g routes) registerManagement(register registerRoute) {
 	}))
 	register("GET "+api+"/management/duties", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		org, err := httpx.QueryID(r, "acting_org_id")
-		if err == nil {
-			err = p.CheckOrganizationAccess(r.Context(), a, org)
+		target, targetErr := httpx.QueryID(r, "target_org_id")
+		if err != nil || targetErr != nil || (r.URL.Query().Has("target_org_id") && target == uuid.Nil) {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
 		}
-		if err != nil {
+		if target != uuid.Nil {
+			out, err := p.DutySummary(r.Context(), a, org, target)
+			reply(w, out, err, http.StatusOK)
+			return
+		}
+		if err := p.CheckOrganizationAccess(r.Context(), a, org); err != nil {
 			httpx.BusinessError(w, err)
 			return
 		}
@@ -93,37 +141,40 @@ func (g routes) registerManagement(register registerRoute) {
 	}))
 	register("GET "+api+"/management/requests", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		org, err := httpx.QueryID(r, "acting_org_id")
-		if err != nil {
-			httpx.BusinessError(w, err)
+		request, idErr := httpx.QueryID(r, "request_id")
+		query := r.URL.Query()
+		view := query.Get("view")
+		if err != nil || idErr != nil || !httpx.ValidForm(query, "acting_org_id", "view", "request_id") ||
+			(view != "" && view != "personal" && view != "work") || (view == "personal" && org != uuid.Nil) {
+			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
-		out, err := p.Requests(r.Context(), a, org)
+		out, err := p.Requests(r.Context(), a, org, view, request)
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("GET "+api+"/management/registrations", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		org, err := httpx.QueryID(r, "acting_org_id")
-		if err != nil {
-			httpx.BusinessError(w, err)
+		id, idErr := httpx.QueryID(r, "registration_id")
+		if err != nil || idErr != nil {
+			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
-		out, err := p.Applications.LookupRegistration(r.Context(), a, org)
+		out, err := p.Applications.LookupRegistration(r.Context(), a, org, id)
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("GET "+api+"/management/registrations/{id}/sources", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		org, err := httpx.QueryID(r, "acting_org_id")
-		if err == nil {
-			err = p.CheckOrganizationAccess(r.Context(), a, org)
-		}
 		id, idErr := uuid.Parse(r.PathValue("id"))
-		if err != nil || idErr != nil {
-			httpx.BusinessError(w, errors.Join(err, engine.ErrInput))
+		source, sourceErr := httpx.QueryID(r, "source_id")
+		if err != nil || idErr != nil || sourceErr != nil || id == uuid.Nil {
+			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
-		out, err := p.Applications.Sources(r.Context(), a, org, id)
+		out, err := p.Applications.Sources(r.Context(), a, org, id, source)
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("GET "+api+"/management/operations/by-key/{key}", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
-		out, err := p.OperationStatus(r.Context(), a, uuid.Nil, uuid.Nil, r.PathValue("key"))
+		out, err := p.OperationStatus(r.Context(), a, uuid.Nil, uuid.Nil, r.PathValue("key"), false)
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("GET "+api+"/management/operations/{id}", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
@@ -133,11 +184,12 @@ func (g routes) registerManagement(register registerRoute) {
 			return
 		}
 		org, err := httpx.QueryID(r, "acting_org_id")
-		if err != nil {
-			httpx.BusinessError(w, err)
+		view := r.URL.Query().Get("view")
+		if err != nil || (view != "" && view != "work") {
+			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
-		out, err := p.OperationStatus(r.Context(), a, id, org, "")
+		out, err := p.OperationStatus(r.Context(), a, id, org, "", view == "work")
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("POST "+api+"/management/accounts", writePlatform(g, p.CreateAccount))

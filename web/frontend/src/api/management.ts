@@ -4,20 +4,38 @@ export interface Relation { id: string; organization_id: string; name: string }
 export interface Person { id: string; display_name: string; login_name: string; state: string; frozen: boolean; version: string }
 export interface Me extends Person { email: string; phone: string; system_admin: boolean; base_id: string; duties: Relation[]; memberships: Relation[] }
 export interface Organization { id: string; parent_id: string; name: string; kind: string; state: string; version: string }
+export interface OrganizationDetail extends Organization {
+  path: Organization[]; in_custody: boolean;
+  bootstrap?: { id: string; state: string; candidate_accepted_at?: string };
+}
+export interface DirectoryNode extends Organization { has_children: boolean }
+export interface DirectoryPage { data: DirectoryNode[]; next_cursor?: string }
+export interface DutySummary { id: string; display_name: string }
 export type AccountKind = 'standard' | 'cross_base';
 export interface Member extends Person { membership_id: string; kind?: AccountKind }
+export interface MemberDetail extends Member { base_id: string; can_manage: boolean }
+export interface MembersPage { data: Member[]; next_cursor?: string }
 export interface RosterMember { id: string; display_name: string; email: string; state: string }
 export interface RosterPage { data: RosterMember[]; next_cursor?: string }
 export interface Approval {
   id: string; kind: string; state: string; organization: string; applicant: string; reason: string;
   version: string; side: string; step_org_id: string; can_accept: boolean; can_withdraw: boolean;
+  can_decide: boolean; decision?: string; candidate_accepted_at?: string;
+  steps?: { side: string; organization: string; decision?: string; decided_at?: string }[];
 }
 export interface Application {
   id: string; base_id: string; name: string; app_key: string; state: string; client_id: string; audience: string;
   version: string; has_logo: boolean; branding_version: string; redirect_uri?: string; ttl_seconds?: number;
   sync_display_name: boolean; credential_version: string; oidc_secret_version: string;
 }
-export interface Source { id: string; upstream_id: string; registration_id: string; organization: string; organization_id: string; kind: string; active: boolean }
+export interface Source {
+  id: string; upstream_id: string; registration_id: string; organization: string; organization_id: string;
+  kind: string; active: boolean; can_revoke: boolean; active_descendants?: number;
+}
+export interface PersonalApplication {
+  id: string; name: string; state: string; available: boolean; base_member: boolean; base_duty: boolean;
+  sources: { id: string; kind: string; organization: string }[];
+}
 export interface Result {
   id: string; state: string; operation_id?: string; secret_unavailable?: boolean; login_name?: string;
   action_code?: string; client_secret?: string; application_credential?: string;

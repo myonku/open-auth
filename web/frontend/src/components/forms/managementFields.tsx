@@ -4,9 +4,9 @@ import { EMPTY_ID } from '../../api/management';
 import Field from './Field';
 import { text } from './MutationForm';
 
-export function ReasonField() {
+export function NoteField() {
   const { t } = useTranslation('management');
-  return <Field name="reason" label={t('fields.reason')} required multiline minRows={2} slotProps={{ htmlInput: { maxLength: 1000 } }} />;
+  return <Field name="reason" label={t('fields.note')} required multiline minRows={2} slotProps={{ htmlInput: { maxLength: 1000 } }} />;
 }
 
 export function noneOrId(data: FormData, name: string) {

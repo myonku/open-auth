@@ -60,8 +60,7 @@ func (g *Gate) lockPolicy(ctx context.Context, tx *sql.Tx, b engine.BindingEvide
 		return p, err
 	}
 	const query = `SELECT d.stream_epoch,d.committed_seq,GREATEST(d.instant_cutoff,COALESCE(s.instant_cutoff,0)),
-		r.state='active' AND r.credential_expires_at>UTC_TIMESTAMP(6) AND (r.close_at IS NULL OR r.close_at>UTC_TIMESTAMP(6))
-		AND o.state='active',r.base_id
+		` + entitlement.RegistrationAvailable + `,r.base_id
 		FROM app_registration r JOIN delivery_progress d ON d.registration_id=r.id JOIN organization o ON o.id=r.base_id
 		LEFT JOIN app_subject s ON s.registration_id=r.id AND s.account_id=? WHERE r.id=?`
 	var enabled sql.NullBool

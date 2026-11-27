@@ -128,9 +128,14 @@ export const dataGridCustomizations: DataGridComponents<Theme> = {
       },
       columnHeaderDraggableContainer: { paddingRight: 2 },
       toolbar: ({ theme }) => ({
+        flex: '0 0 auto',
+        flexWrap: 'wrap',
+        justifyContent: 'flex-end',
         backgroundColor: (theme.vars || theme).palette.background.paper,
       }),
       toolbarQuickFilter: {
+        maxWidth: '100%',
+        [`& .${gridClasses.toolbarQuickFilterControl}`]: { maxWidth: '100%' },
         [`& .${inputBaseClasses.root}`]: {
           marginLeft: 6,
           marginRight: 6,

@@ -199,7 +199,7 @@ type MailStatus struct {
 	Code     string    `json:"last_error_code,omitempty"`
 }
 
-func (p *Service) OperationStatus(ctx context.Context, a session.Actor, id, org uuid.UUID, key string) (OperationStatus, error) {
+func (p *Service) OperationStatus(ctx context.Context, a session.Actor, id, org uuid.UUID, key string, workspace bool) (OperationStatus, error) {
 	var out OperationStatus
 	tx, err := dbx.Begin(ctx, p.db)
 	if err != nil {
@@ -216,7 +216,7 @@ func (p *Service) OperationStatus(ctx context.Context, a session.Actor, id, org 
 		var safe []byte
 		var owner string
 		err = tx.QueryRowContext(ctx, "SELECT actor_scope,safe_result FROM operation_receipt WHERE operation_id=?", id[:]).Scan(&owner, &safe)
-		if err == nil && owner != a.ID.String() && !a.System {
+		if err == nil && (workspace || owner != a.ID.String()) && !a.System {
 			if err = canReadOperation(ctx, tx, a, id, org); err != nil {
 				return out, err
 			}

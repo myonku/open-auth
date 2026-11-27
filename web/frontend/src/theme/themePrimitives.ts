@@ -27,6 +27,7 @@ declare module '@mui/material/styles' {
 }
 
 const defaultTheme = createTheme();
+const fontFamily = '"Noto Serif SC Variable", "Songti SC", SimSun, serif';
 
 const customShadows: Shadows = [...defaultTheme.shadows];
 
@@ -183,7 +184,7 @@ export const getDesignTokens = (mode: PaletteMode) => {
       },
     },
     typography: {
-      fontFamily: 'Inter, sans-serif',
+      fontFamily,
       h1: {
         fontSize: defaultTheme.typography.pxToRem(48),
         fontWeight: 600,
@@ -341,7 +342,7 @@ export const colorSchemes = {
 };
 
 export const typography = {
-  fontFamily: 'Inter, sans-serif',
+  fontFamily,
   h1: {
     fontSize: defaultTheme.typography.pxToRem(48),
     fontWeight: 600,

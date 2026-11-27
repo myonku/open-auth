@@ -1,225 +1,244 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import AddRounded from '@mui/icons-material/AddRounded';
 import ArchiveOutlined from '@mui/icons-material/ArchiveOutlined';
+import AppsRounded from '@mui/icons-material/AppsRounded';
+import BadgeOutlined from '@mui/icons-material/BadgeOutlined';
+import ChevronRightRounded from '@mui/icons-material/ChevronRightRounded';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import GroupOutlined from '@mui/icons-material/GroupOutlined';
-import KeyOutlined from '@mui/icons-material/KeyOutlined';
-import PersonAddOutlined from '@mui/icons-material/PersonAddOutlined';
-import PersonRemoveOutlined from '@mui/icons-material/PersonRemoveOutlined';
-import Button from '@mui/material/Button';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
-import Chip from '@mui/material/Chip';
+import Button from '@mui/material/Button';
+import List from '@mui/material/List';
+import ListItem from '@mui/material/ListItem';
+import ListItemButton from '@mui/material/ListItemButton';
+import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
-import Tab from '@mui/material/Tab';
-import Tabs from '@mui/material/Tabs';
 import Typography from '@mui/material/Typography';
-import type { GridColDef } from '@mui/x-data-grid';
 import { useTranslation } from 'react-i18next';
-import { EMPTY_ID, scoped, type Member, type Organization, type Result } from '../../api/management';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { scoped, type Approval, type DutySummary, type Organization, type OrganizationDetail, type Result } from '../../api/management';
 import ActionDialog from '../../components/common/ActionDialog';
-import { Failure } from '../../components/common/Feedback';
+import { Resource } from '../../components/common/Feedback';
+import OrganizationChildren from '../../components/common/OrganizationChildren';
 import PageContainer from '../../components/common/PageContainer';
-import RecordsGrid, { recordActions } from '../../components/common/RecordsGrid';
+import RecordPage, { RecordActionButtons, RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
+import RecordsGrid from '../../components/common/RecordsGrid';
 import ResultDialog from '../../components/common/ResultDialog';
-import Field from '../../components/forms/Field';
-import { useCSVDownload } from '../../hooks/useCSVDownload';
+import Section from '../../components/common/Section';
+import StatusChip from '../../components/common/StatusChip';
+import WorkspaceLinks from '../../components/common/WorkspaceLinks';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
-import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useResource } from '../../hooks/useResource';
+import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useSession } from '../../router/session';
-import {
-  AccountStatus, AssignMember, ChangeDuty, ChangeMember, CreateAccount, CreateOrganization, EditAccountName, EditOrganization, IssueCredential,
-} from './OrganizationForms';
+import { orgPath, useWorkspace } from '../../router/workspaceContext';
+import { ChangeDuty, CreateOrganization, EditOrganization } from './OrganizationForms';
 
-const emptyOrganizations: Organization[] = [];
-const emptyMembers: Member[] = [];
-const modeTitleKeys = {
-  createOrganization: 'organizations.actions.createOrganization',
-  createAccount: 'organizations.actions.createAccount',
-  addMember: 'organizations.actions.addMember',
-  removeMember: 'organizations.actions.removeMember',
-  duty: 'organizations.actions.changeDuty',
-  rename: 'organizations.dialog.rename',
-  archive: 'organizations.dialog.archive',
-  assign: 'organizations.dialog.assign',
-  status: 'organizations.dialog.status',
-  renameAccount: 'organizations.account.rename',
-  activate: 'organizations.dialog.activate',
-  reset: 'organizations.dialog.reset',
-  change: 'organizations.dialog.change',
-} as const;
-
-type MemberMode = 'removeMember' | 'assign' | 'status' | 'renameAccount' | 'activate' | 'reset' | 'change';
-type Mode = { kind: 'createOrganization' | 'createAccount' | 'addMember' | 'duty' }
-  | { kind: 'rename' | 'archive'; org: Organization }
-  | { kind: MemberMode; member: Member };
+const directoryPath = '/system/organizations';
+const empty: Organization[] = [];
 
 export default function Organizations() {
-  const { t } = useTranslation(['management', 'common', 'navigation']);
-  const label = useDomainLabel();
-  const { me, organization } = useSession();
-  const notifications = useNotifications();
-  const [tab, setTab] = useState('organizations');
-  const [selectedScope, setSelectedScope] = useState(organization);
-  const [cursors, setCursors] = useState(['']);
-  const [search, setSearch] = useState('');
-  const csv = useCSVDownload();
-  const [mode, setMode] = useState<Mode>();
+  const { orgId, childOrgId } = useParams();
+  const workspace = useWorkspace();
+  if (workspace.kind === 'system' && !orgId) return <OrganizationDirectory />;
+  const target = (orgId ?? childOrgId ?? workspace.actingOrgId).toLowerCase();
+  return <OrganizationRecord key={target + ':' + Boolean(childOrgId)} target={target} child={Boolean(childOrgId)} />;
+}
+
+function OrganizationDirectory() {
+  const { t } = useTranslation(['management', 'navigation']);
+  const { actingOrgId } = useWorkspace();
+  const query = useResource<Organization[]>(scoped('organizations', actingOrgId));
+  const [creating, setCreating] = useState(false);
   const [result, setResult] = useState<Result>();
-
-  const organizations = useResource<Organization[]>(scoped('organizations', organization));
-  const accounts = useResource<{ data: Member[]; next_cursor?: string }>(
-    tab === 'members' ? scoped('accounts', selectedScope, { cursor: cursors.at(-1) ?? '', q: search }) : null,
-  );
-  const duties = useResource<Member[]>(tab === 'duties' && selectedScope !== EMPTY_ID ? scoped('duties', selectedScope) : null);
-  const orgs = organizations.data ?? emptyOrganizations;
-  const scopeName = orgs.find((org) => org.id === selectedScope)?.name;
-  const children = orgs.filter((org) => org.parent_id === organization && org.state === 'active');
-
-  function selectOrg(id: string) {
-    setSelectedScope(id);
-    setCursors(['']);
-    setSearch('');
-    setTab('members');
-  }
-
-  const orgColumns = useMemo<GridColDef<Organization>[]>(() => [
-    { field: 'name', headerName: t('fields.organization'), flex: 1, minWidth: 150 },
-    { field: 'kind', headerName: t('organizations.columns.kind'), minWidth: 110, valueFormatter: label },
-    { field: 'state', headerName: t('fields.state'), minWidth: 110, renderCell: ({ row }) => <Chip size="small" label={label(row.state)} /> },
-    recordActions<Organization>(t('fields.actions'), (row) => [
-      ...(me.system_admin || row.id === organization ? [{
-        id: 'members', icon: <GroupOutlined />, label: t('organizations.actions.viewMembers'), onClick: () => selectOrg(row.id),
-      }] : []),
-      ...(row.state === 'active' ? [{
-        id: 'rename', icon: <EditOutlined />, label: t('organizations.actions.rename'), onClick: () => setMode({ kind: 'rename', org: row }),
-      }] : []),
-      ...(row.state === 'active' && (me.system_admin || row.parent_id === organization) ? [{
-        id: 'archive', icon: <ArchiveOutlined />, label: t('organizations.actions.archive'), onClick: () => setMode({ kind: 'archive', org: row }),
-      }] : []),
-    ]),
-  ], [me.system_admin, organization, label, t]);
-
-  const memberColumns = useMemo<GridColDef<Member>[]>(() => [
-    { field: 'display_name', headerName: t('organizations.columns.member'), flex: 1, minWidth: 130 },
-    { field: 'login_name', headerName: t('common:fields.loginName'), minWidth: 150 },
-    { field: 'id', headerName: t('fields.accountId'), minWidth: 260 },
-    ...(selectedScope === EMPTY_ID ? [{
-      field: 'kind', headerName: t('organizations.account.kind'), minWidth: 110,
-      renderCell: ({ row }: { row: Member }) => row.kind === 'cross_base' ?
-        t('organizations.account.crossBase') : row.id === me.id ? t('organizations.account.system') : t('organizations.account.standard'),
-    }] : []),
-    ...(selectedScope === EMPTY_ID ? [] : [{ field: 'membership_id', headerName: t('fields.membershipId'), minWidth: 260 }]),
-    { field: 'state', headerName: t('fields.state'), minWidth: 100, renderCell: ({ row }) => <Chip size="small" label={label(row.frozen ? 'frozen' : row.state)} /> },
-    recordActions<Member>(t('fields.actions'), (row) => {
-      if (row.id === me.id) return [];
-      const action = (kind: MemberMode, icon: React.ReactElement) => ({
-        id: kind, icon, label: t(modeTitleKeys[kind]), onClick: () => setMode({ kind, member: row }),
-      });
-      const crossBase = row.kind === 'cross_base';
-      return [
-        ...(crossBase ? [action('renameAccount', <EditOutlined />)] : []),
-        ...(row.state === 'pending' ? [action('activate', <KeyOutlined />)] : [
-          action('reset', <KeyOutlined />),
-          ...(!crossBase ? [action('change', <EditOutlined />)] : []),
-          action('status', <EditOutlined />),
-        ]),
-        ...(selectedScope !== EMPTY_ID ? [action('removeMember', <PersonRemoveOutlined />)] : []),
-        ...(!me.system_admin && children.length ? [action('assign', <GroupOutlined />)] : []),
-      ];
-    }),
-  ], [me.id, me.system_admin, selectedScope, children.length, label, t]);
-
-  const dutyColumns = useMemo<GridColDef<Member>[]>(() => [
-    { field: 'display_name', headerName: t('organizations.columns.administrator'), flex: 1, minWidth: 130 },
-    { field: 'login_name', headerName: t('common:fields.loginName'), minWidth: 150 },
-    { field: 'membership_id', headerName: t('organizations.columns.dutyId'), minWidth: 260 },
-    { field: 'state', headerName: t('fields.state'), minWidth: 100, renderCell: ({ row }) => <Chip size="small" label={label(row.frozen ? 'frozen' : row.state)} /> },
-  ], [label, t]);
-
-  function refresh() {
-    setMode(undefined);
-    organizations.reload();
-    accounts.reload();
-    duties.reload();
-  }
-  const callbacks = {
-    onSuccess: (value: Result) => { refresh(); setResult(value); },
-    onConflict: () => { refresh(); notifications.show(t('common:feedback.staleRecord'), { severity: 'warning' }); },
-  };
-
   const title = t('navigation:pages.organizations');
   return (
-    <PageContainer title={title} breadcrumbs={[{ title }]}>
-      <Stack spacing={2}>
-        <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" aria-label={t('organizations.sectionsLabel')}>
-          <Tab value="organizations" label={t('fields.organization')} />
-          <Tab value="members" label={t(selectedScope === EMPTY_ID ? 'organizations.sections.directory' : 'organizations.sections.members')} />
-          <Tab value="duties" label={t('organizations.sections.duties')} disabled={selectedScope === EMPTY_ID} />
-        </Tabs>
-        {tab === 'organizations' && (
-          <>
-            <div><Button variant="contained" startIcon={<AddRounded />} onClick={() => setMode({ kind: 'createOrganization' })}>{t('organizations.actions.createOrganization')}</Button></div>
-            {organizations.error ? <Failure error={organizations.error} retry={organizations.reload} /> :
-              <RecordsGrid rows={orgs} columns={orgColumns} loading={organizations.loading} />}
-          </>
-        )}
-        {tab === 'members' && (
-          <>
-            {scopeName && <Typography component="h2" variant="h6">{scopeName}</Typography>}
-            <Box key={selectedScope} component="form" onSubmit={(event) => {
-              event.preventDefault();
-              setSearch(String(new FormData(event.currentTarget).get('q') ?? '').trim());
-              setCursors(['']);
-            }} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 1 }}>
-              <Field label={t('organizations.memberSearch')} name="q" slotProps={{ htmlInput: { maxLength: 160 } }} />
-              <Button type="submit" variant="outlined">{t('audit.search')}</Button>
-              <Button disabled={csv.busy} onClick={() => void csv.download(
-                (cursor) => scoped('accounts/export', selectedScope, { cursor, q: search }), 'openauth-members.csv',
-              )}>{t(csv.busy ? 'audit.exporting' : 'audit.export')}</Button>
-            </Box>
-            {csv.error !== undefined && <Failure error={csv.error} />}
-            <Stack direction="row" spacing={1}>
-              <Button variant="contained" startIcon={<PersonAddOutlined />} onClick={() => setMode({ kind: 'createAccount' })}>{t('organizations.actions.createAccount')}</Button>
-              {selectedScope !== EMPTY_ID && <Button variant="outlined" onClick={() => setMode({ kind: 'addMember' })}>{t('organizations.actions.addMember')}</Button>}
-              {me.system_admin && selectedScope !== EMPTY_ID && <Button onClick={() => selectOrg(EMPTY_ID)}>{t('organizations.actions.allAccounts')}</Button>}
-            </Stack>
-            {accounts.error ? <Failure error={accounts.error} retry={accounts.reload} /> :
-              <RecordsGrid hideFooter rows={accounts.data?.data ?? emptyMembers} columns={memberColumns}
-                loading={accounts.loading} paginationModel={{ page: 0, pageSize: 50 }} />}
-            <Stack direction="row" spacing={1}>
-              <Button disabled={cursors.length === 1 || accounts.loading} onClick={() => setCursors((values) => values.slice(0, -1))}>{t('common:actions.previousPage')}</Button>
-              <Button disabled={!accounts.data?.next_cursor || accounts.loading} onClick={() => {
-                const cursor = accounts.data?.next_cursor;
-                if (cursor) setCursors((values) => [...values, cursor]);
-              }}>{t('common:actions.nextPage')}</Button>
-            </Stack>
-          </>
-        )}
-        {tab === 'duties' && (
-          <>
-            {scopeName && <Typography component="h2" variant="h6">{scopeName}</Typography>}
-            <div><Button variant="contained" onClick={() => setMode({ kind: 'duty' })}>{t('organizations.actions.changeDuty')}</Button></div>
-            {duties.error ? <Failure error={duties.error} retry={duties.reload} /> :
-              <RecordsGrid rows={duties.data ?? emptyMembers} columns={dutyColumns} loading={duties.loading} />}
-          </>
-        )}
-      </Stack>
-      {mode && (
-        <ActionDialog title={t(modeTitleKeys[mode.kind])} onClose={() => setMode(undefined)}>
-          {mode.kind === 'createOrganization' && <CreateOrganization organizations={orgs} {...callbacks} />}
-          {mode.kind === 'createAccount' && <CreateAccount organizations={orgs} {...callbacks} />}
-          {(mode.kind === 'rename' || mode.kind === 'archive') && <EditOrganization org={mode.org} archive={mode.kind === 'archive'} {...callbacks} />}
-          {mode.kind === 'addMember' && <ChangeMember org={selectedScope} {...callbacks} />}
-          {mode.kind === 'removeMember' && <ChangeMember org={selectedScope} member={mode.member} {...callbacks} />}
-          {mode.kind === 'assign' && <AssignMember member={mode.member} children={children} {...callbacks} />}
-          {mode.kind === 'duty' && <ChangeDuty org={selectedScope} duties={duties.data ?? emptyMembers} {...callbacks} />}
-          {mode.kind === 'status' && <AccountStatus member={mode.member} {...callbacks} />}
-          {mode.kind === 'renameAccount' && <EditAccountName member={mode.member} {...callbacks} />}
-          {(mode.kind === 'activate' || mode.kind === 'reset' || mode.kind === 'change') && <IssueCredential member={mode.member} purpose={mode.kind} {...callbacks} />}
-        </ActionDialog>
-      )}
+    <PageContainer title={title} breadcrumbs={[{ title }]} onRefresh={query.reload}>
+      <OrganizationGrid rows={query.data ?? empty} query={query} path={(row) => directoryPath + '/' + row.id}
+        create={() => setCreating(true)} />
+      {creating && <ActionDialog title={t('organizations.actions.createOrganization')} onClose={() => setCreating(false)}>
+        <Resource query={query} loadingShape="fields">{(data) => <CreateOrganization organizations={data}
+          onSuccess={(value) => { setCreating(false); setResult(value); query.reload(); }} onConflict={query.reload} />}</Resource>
+      </ActionDialog>}
       {result && <ResultDialog result={result} onClose={() => setResult(undefined)} />}
     </PageContainer>
+  );
+}
+
+function OrganizationRecord({ target, child }: { target: string; child: boolean }) {
+  const { t } = useTranslation(['management', 'navigation', 'common']);
+  const label = useDomainLabel();
+  const workspace = useWorkspace();
+  const { me, reload: reloadSession } = useSession();
+  const system = workspace.kind === 'system';
+  const { actingOrgId, root } = workspace;
+  const navigate = useNavigate();
+  const notifications = useNotifications();
+  const [params] = useSearchParams();
+  const action = params.get('action');
+  const query = useResource<OrganizationDetail>(scoped('organizations/' + target, actingOrgId));
+  const [creating, setCreating] = useState(false);
+  const [childRevision, setChildRevision] = useState(0);
+  const [result, setResult] = useState<Result>();
+  const org = query.data;
+
+  const path = system ? directoryPath + '/' + target : child ? root + '/children/' + target : root;
+  const parent = system ? { title: t('navigation:pages.organizations'), path: directoryPath }
+    : child && workspace.kind === 'organization' ? { title: workspace.name, path: root }
+    : { title: t('navigation:pages.orgWorkspace'), path: '/orgs' };
+  const allowed = org && (!child || org.parent_id === actingOrgId);
+  const title = allowed ? org.name : t('organizations.organization.details');
+  const rename = allowed && org.state === 'active';
+  const archive = rename && (system || child);
+  const edit = (action === 'rename' && rename) || (action === 'archive' && archive);
+  const canOpenMembers = rename && (system || !child || me.duties.some((duty) => duty.organization_id === target));
+  const memberRoot = !system && child ? orgPath(target) : path;
+  const canCreate = rename && org.kind !== 'group' && !child;
+  const showPending = rename && !system && !child;
+  const actions = [
+    ...(rename ? [{ id: 'rename', label: t('organizations.actions.rename'), icon: <EditOutlined />,
+      onClick: () => void navigate(recordPath(path, { action: 'rename' })) }] : []),
+    ...(archive ? [{ id: 'archive', label: t('organizations.actions.archive'), icon: <ArchiveOutlined />, color: 'error' as const,
+      onClick: () => void navigate(recordPath(path, { action: 'archive' })) }] : []),
+  ];
+  const refresh = () => { query.reload(); reloadSession(); };
+  const finish = (value: Result) => {
+    refresh();
+    setResult(value);
+    setCreating(false);
+    if (action) void navigate(path, { replace: true });
+  };
+
+  return (
+    <RecordPage title={edit ? t(action === 'archive' ? 'organizations.dialog.archive' : 'organizations.dialog.rename') : title}
+      scopeTarget={allowed && (child || system || edit) ? org.name : undefined}
+      returnToParent={Boolean(system || child || edit)}
+      parent={edit ? { title, path } : parent} ancestors={edit ? [parent] : []} onRefresh={edit ? refresh : undefined}>
+      <Resource query={query} loadingShape="fields">{(row) => allowed && (!action || edit) ? (
+        <Stack spacing={2}>
+          <RecordFields fields={[
+            { label: t('workspace.path'), value: row.path.map((node) => node.name).join(' / ') },
+            { label: t('organizations.organization.kind'), value: label(row.kind) },
+            { label: t('fields.state'), value: <StatusChip state={row.state} /> },
+            { label: t('organizations.organization.id'), value: row.id },
+          ]} />
+          {!action && actions.length > 0 && <RecordActionButtons actions={actions} emphasizeFirst />}
+          {row.in_custody && <Alert severity="warning">{t('workspace.custody')}</Alert>}
+          {edit ? (
+            <Box sx={{ maxWidth: '40rem' }}>
+              <EditOrganization key={action + row.version} org={row} archive={action === 'archive'} onSuccess={finish} onConflict={() => {
+                refresh();
+                notifications.show(t('common:feedback.staleRecord'), { severity: 'warning' });
+              }} />
+            </Box>
+          ) : (
+            <>
+              {row.bootstrap && (
+                <Section title={t('workspace.invitation')}>
+                  <Stack direction="row" useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                    <StatusChip state={row.bootstrap.state} />
+                    {row.bootstrap.state === 'pending' && t(row.bootstrap.candidate_accepted_at ? 'workspace.invitationAccepted' : 'workspace.invitationWaiting')}
+                    <Button component={Link} to={`/system/approvals/${row.bootstrap.id}/system`}>{t('workspace.invitation')}</Button>
+                  </Stack>
+                </Section>
+              )}
+              {canOpenMembers && <WorkspaceLinks items={[
+                { title: t('navigation:pages.members'), path: memberRoot + '/members', icon: <GroupOutlined fontSize="small" />,
+                  description: t(child ? 'navigation:entry.childMembership' : 'navigation:entry.organizationMembers') },
+                ...(!child ? [{ title: t('navigation:pages.duties'), path: path + '/duties', icon: <BadgeOutlined fontSize="small" />,
+                  description: t(system ? 'workspace.systemDuty' : 'navigation:entry.organizationDuties') }] : []),
+                ...(!system && !child ? [{ title: t('navigation:pages.grants'), path: root + '/grants', icon: <AppsRounded fontSize="small" />,
+                  description: t('navigation:entry.organizationGrants') }] : []),
+              ]} />}
+              {child && <ChildDuty target={target} onResult={finish} />}
+              {(showPending || canCreate) && <Box sx={{
+                display: 'grid', alignItems: 'start', gap: 2,
+                gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: showPending && canCreate ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' },
+              }}>
+                {canCreate && <OrganizationChildren key={row.id + ':' + childRevision} parent={row.id}
+                  href={(id) => system ? directoryPath + '/' + id : root + '/children/' + id}
+                  action={<Button size="small" variant="outlined" startIcon={<AddRounded />} onClick={() => setCreating(true)}>
+                    {t('organizations.actions.createOrganization')}
+                  </Button>} />}
+                {showPending && <PendingApprovals actingOrgId={actingOrgId} path={root + '/approvals'} />}
+              </Box>}
+            </>
+          )}
+        </Stack>
+      ) : <RecordMissing />}</Resource>
+      {creating && org && <ActionDialog title={t('organizations.actions.createOrganization')} onClose={() => setCreating(false)}>
+        <CreateOrganization parent={org} organizations={empty} onSuccess={(value) => {
+          setChildRevision((revision) => revision + 1);
+          finish(value);
+        }} onConflict={refresh} />
+      </ActionDialog>}
+      {result && <ResultDialog result={result} onClose={() => setResult(undefined)} />}
+    </RecordPage>
+  );
+}
+
+function PendingApprovals({ actingOrgId, path }: { actingOrgId: string; path: string }) {
+  const { t } = useTranslation(['management', 'navigation']);
+  const label = useDomainLabel();
+  const query = useResource<Approval[]>(scoped('requests', actingOrgId, { view: 'work' }));
+  return (
+    <Section title={t('navigation:pages.approvals')} action={<Button component={Link} to={path} size="small">{t('workspace.allApprovals')}</Button>}>
+      <Resource query={query}>{(requests) => {
+        const pending = requests.filter((row) => row.can_decide && row.step_org_id === actingOrgId).slice(0, 3);
+        return pending.length ? <List disablePadding dense>
+          {pending.map((row) => <ListItem key={row.id + ':' + row.side} disablePadding divider>
+            <ListItemButton component={Link} to={path + '/' + row.id + '/' + row.side} sx={{ px: 1, gap: 1 }}>
+              <ListItemText primary={t('approvals.requestSummary', { kind: label(row.kind), organization: row.organization })}
+                secondary={[row.applicant, label(row.side)].filter(Boolean).join(' · ')} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} />
+              <ChevronRightRounded fontSize="small" color="action" />
+            </ListItemButton>
+          </ListItem>)}
+        </List> : <Typography variant="body2" color="text.secondary">{t('workspace.noPendingApprovals')}</Typography>;
+      }}</Resource>
+    </Section>
+  );
+}
+
+function OrganizationGrid({ rows, query, path, create }: {
+  rows: Organization[];
+  query: { error?: unknown; loading: boolean; reload: () => void };
+  path: (row: Organization) => string;
+  create?: () => void;
+}) {
+  const { t } = useTranslation('management');
+  const label = useDomainLabel();
+  return (
+    <RecordsGrid rows={rows} rowPath={path} error={query.error} loading={query.loading} onRefresh={query.reload}
+      columns={[
+        { field: 'name', headerName: t('fields.organization'), flex: 1, minWidth: 150 },
+        { field: 'kind', headerName: t('organizations.columns.kind'), minWidth: 95, valueFormatter: label },
+        { field: 'state', headerName: t('fields.state'), minWidth: 95, renderCell: ({ row }) => <StatusChip state={row.state} /> },
+      ]}
+      actions={create && <Button variant="contained" startIcon={<AddRounded />} onClick={create}>{t('organizations.actions.createOrganization')}</Button>} />
+  );
+}
+
+function ChildDuty({ target, onResult }: { target: string; onResult: (result: Result) => void }) {
+  const { t } = useTranslation('management');
+  const { actingOrgId } = useWorkspace();
+  const [changing, setChanging] = useState(false);
+  const query = useResource<DutySummary[]>(scoped('duties', actingOrgId, { target_org_id: target }));
+  return (
+    <Section title={t('workspace.childDuty')} action={query.data && <Button variant="outlined" size="small" onClick={() => setChanging(true)}>
+      {t('organizations.actions.changeDuty')}
+    </Button>}>
+      <Resource query={query} loadingShape="fields">{(duties) => (
+        <>
+          {duties.length ? <List disablePadding dense>{duties.map((duty) => <ListItem key={duty.id} disableGutters divider>
+            <ListItemText primary={duty.display_name} sx={{ overflowWrap: 'anywhere' }} />
+          </ListItem>)}</List> : <Typography variant="body2" color="text.secondary">{t('workspace.noDuties')}</Typography>}
+          {changing && <ActionDialog title={t('workspace.childDuty')} onClose={() => setChanging(false)}>
+            <ChangeDuty org={target} duties={duties} allowRemove onConflict={query.reload}
+              onSuccess={(result) => { setChanging(false); query.reload(); onResult(result); }} />
+          </ActionDialog>}
+        </>
+      )}</Resource>
+    </Section>
   );
 }

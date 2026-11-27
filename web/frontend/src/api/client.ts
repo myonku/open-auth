@@ -4,9 +4,15 @@ export class ApiError extends Error {
   }
 }
 
+export const sessionExpiredEvent = 'open-auth-session-expired';
+
 async function request(path: string, init?: RequestInit) {
   const response = await fetch('/v1' + path, { credentials: 'same-origin', cache: 'no-store', ...init });
   if (!response.ok) {
+    if (response.status === 401 && !init?.signal?.aborted && path !== '/management/me' &&
+      /^\/(management\/|profile(?:[/?]|$)|platform\/)/.test(path)) {
+      window.dispatchEvent(new Event(sessionExpiredEvent));
+    }
     const body = await response.json().catch(() => null);
     throw new ApiError(response.status, body?.error?.code, body?.request_id);
   }
@@ -28,8 +34,8 @@ export async function post<T>(path: string, data: object, key: string = crypto.r
   return write<T>('POST', path, data, key);
 }
 
-export async function write<T>(method: 'POST' | 'PATCH', path: string, data: object, key: string): Promise<T> {
-  return mutation<T>(path, method, key, JSON.stringify(data), { 'Content-Type': 'application/json' });
+export async function write<T>(method: 'POST' | 'PATCH', path: string, data: object, key: string, signal?: AbortSignal): Promise<T> {
+  return mutation<T>(path, method, key, JSON.stringify(data), { 'Content-Type': 'application/json' }, signal);
 }
 
 export async function avatarMutation<T>(file: File | undefined, version: string, key: string): Promise<T> {
@@ -39,10 +45,10 @@ export async function avatarMutation<T>(file: File | undefined, version: string,
   });
 }
 
-async function mutation<T>(path: string, method: string, key: string, body: BodyInit | undefined, headers: Record<string, string>) {
+async function mutation<T>(path: string, method: string, key: string, body: BodyInit | undefined, headers: Record<string, string>, signal?: AbortSignal) {
   const csrf = document.cookie.match(/(?:^|;\s*)(?:__Host-)?open_auth_csrf=([^;]*)/)?.[1] ?? '';
   const response = await request(path, {
-    method, body,
+    method, body, signal,
     headers: { ...headers, 'X-CSRF-Token': csrf, 'Idempotency-Key': key },
   });
   return response.status === 204 ? undefined as T : response.json();

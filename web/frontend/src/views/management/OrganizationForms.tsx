@@ -3,85 +3,88 @@ import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
-import { EMPTY_ID, type Member, type Organization, type Result } from '../../api/management';
+import { EMPTY_ID, type DutySummary, type Member, type Organization, type Result } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import Field, { PasswordField } from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
-import { noneOrId, option, ReasonField } from '../../components/forms/managementFields';
-import { useSession } from '../../router/session';
+import { noneOrId, option, NoteField } from '../../components/forms/managementFields';
+import { useWorkspace } from '../../router/workspaceContext';
 
 interface FormCallbacks {
   onSuccess: (result: Result) => void;
   onConflict: () => void;
 }
 
-export function CreateOrganization({ organizations, ...callbacks }: FormCallbacks & { organizations: Organization[] }) {
+const childKinds: Record<string, string[]> = { base: ['department'], department: ['subdepartment', 'group'], subdepartment: ['group'] };
+
+export function CreateOrganization({ organizations, parent, ...callbacks }: FormCallbacks & { organizations: Organization[]; parent?: Organization }) {
   const { t } = useTranslation('management');
   const label = useDomainLabel();
-  const { me, organization } = useSession();
-  const [kind, setKind] = useState(me.system_admin ? 'base' : 'department');
+  const { kind: workspace } = useWorkspace();
+  const kinds = parent ? childKinds[parent.kind] ?? [] : ['base', 'department', 'subdepartment', 'group'];
+  const [kind, setKind] = useState(kinds[0]);
   const isBase = kind === 'base';
   return (
     <MutationForm {...callbacks} endpoint="/management/organizations"
       action={t(isBase ? 'organizations.organization.inviteFirstAdmin' : 'organizations.actions.createOrganization')} lookupReceipt
       fields={(data) => ({
         kind, name: text(data, 'name'),
-        parent_id: isBase ? EMPTY_ID : me.system_admin ? noneOrId(data, 'parent') : organization,
+        parent_id: isBase ? EMPTY_ID : parent?.id ?? noneOrId(data, 'parent'),
         candidate_id: noneOrId(data, 'candidate'), initial_membership: data.has('membership'), reason: text(data, 'reason'),
       })}>
       <Field label={t('organizations.organization.kind')} select value={kind} onChange={(event) => setKind(event.target.value)}>
-        {(me.system_admin ? ['base', 'department', 'subdepartment', 'group'] : ['department', 'subdepartment', 'group'])
-          .map((type) => option(type, label(type)))}
+        {kinds.map((type) => option(type, label(type)))}
       </Field>
       <Field label={t('organizations.organization.name')} name="name" required slotProps={{ htmlInput: { maxLength: 160 } }} />
-      {me.system_admin && !isBase && (
-        <Field label={t('organizations.organization.parent')} name="parent" select required defaultValue="">
-          {organizations.filter((org) => org.state === 'active').map((org) => option(org.id, org.name))}
+      {workspace === 'system' && !parent && !isBase && (
+        <Field key={kind} label={t('organizations.organization.parent')} name="parent" select required defaultValue="">
+          {organizations.filter((org) => org.state === 'active' && childKinds[org.kind]?.includes(kind)).map((org) => option(org.id, org.name))}
         </Field>
       )}
       <Field label={t('organizations.organization.candidate')} name="candidate" required />
       {isBase && <FormControlLabel control={<Checkbox name="membership" />} label={t('organizations.organization.initialMembership')} />}
-      <ReasonField />
+      <NoteField />
     </MutationForm>
   );
 }
 
 export function EditOrganization({ org, archive, ...callbacks }: FormCallbacks & { org: Organization; archive: boolean }) {
   const { t } = useTranslation('management');
-  const { organization } = useSession();
+  const { actingOrgId } = useWorkspace();
   return (
     <MutationForm {...callbacks} endpoint={'/management/organizations/' + org.id}
       action={t(archive ? 'organizations.organization.confirmArchive' : 'organizations.organization.saveName')}
       confirm={archive ? t('organizations.organization.archiveWarning') : undefined} lookupReceipt fields={(data) => ({
-        acting_org_id: organization, name: text(data, 'name'), archive, expected_version: org.version, reason: text(data, 'reason'),
+        acting_org_id: actingOrgId, name: text(data, 'name'), archive, expected_version: org.version, reason: text(data, 'reason'),
       })}>
       {archive ? <Typography>{org.name}</Typography> : (
         <Field label={t('organizations.organization.name')} name="name" required defaultValue={org.name} slotProps={{ htmlInput: { maxLength: 160 } }} />
       )}
-      <ReasonField />
+      <NoteField />
     </MutationForm>
   );
 }
 
-export function CreateAccount({ organizations, ...callbacks }: FormCallbacks & { organizations: Organization[] }) {
+export function CreateAccount({ organizations, org, ...callbacks }: FormCallbacks & { organizations: Organization[]; org: string }) {
   const { t } = useTranslation(['management', 'common']);
-  const { me, organization } = useSession();
+  const { kind: workspace } = useWorkspace();
+  const global = workspace === 'system' && org === EMPTY_ID;
   const [kind, setKind] = useState('standard');
   const crossBase = kind === 'cross_base';
   return (
     <MutationForm {...callbacks} endpoint="/management/accounts" action={t('organizations.account.createPending')} lookupReceipt
       fields={(data) => ({
         display_name: text(data, 'name'), email: text(data, 'email'), reason: text(data, 'reason'),
-        acting_org_id: crossBase ? EMPTY_ID : me.system_admin ? noneOrId(data, 'org') : organization,
+        acting_org_id: global ? noneOrId(data, 'org') : org,
         ...(crossBase && { kind }),
       })}>
-      {me.system_admin && (
+      {global && (
         <Field label={t('organizations.account.kind')} select value={kind} onChange={(event) => setKind(event.target.value)}>
           {option('standard', t('organizations.account.standard'))}
           {option('cross_base', t('organizations.account.crossBase'))}
         </Field>
       )}
-      {me.system_admin && !crossBase && (
+      {global && !crossBase && (
         <Field label={t('organizations.account.membership')} name="org" select defaultValue="" slotProps={{ select: { displayEmpty: true } }}>
           {option('', t('organizations.account.noMembership'))}
           {organizations.filter((org) => org.state === 'active').map((org) => option(org.id, org.name))}
@@ -89,7 +92,7 @@ export function CreateAccount({ organizations, ...callbacks }: FormCallbacks & {
       )}
       <Field label={t('common:fields.displayName')} name="name" required slotProps={{ htmlInput: { maxLength: 160 } }} />
       {!crossBase && <Field label={t('organizations.account.optionalEmail')} type="email" name="email" />}
-      <ReasonField />
+      <NoteField />
     </MutationForm>
   );
 }
@@ -103,7 +106,7 @@ export function EditAccountName({ member, ...callbacks }: FormCallbacks & { memb
       })}>
       <Field label={t('common:fields.displayName')} name="name" defaultValue={member.display_name} required
         slotProps={{ htmlInput: { maxLength: 160 } }} />
-      <ReasonField />
+      <NoteField />
     </MutationForm>
   );
 }
@@ -120,55 +123,55 @@ export function ChangeMember({ member, org, ...callbacks }: FormCallbacks & { me
       {member
         ? <Typography>{t('fields.personReference', { displayName: member.display_name, loginName: member.login_name })}</Typography>
         : <Field label={t('fields.accountId')} name="account" required />}
-      <ReasonField />
+      <NoteField />
     </MutationForm>
   );
 }
 
 export function AssignMember({ member, children, ...callbacks }: FormCallbacks & { member: Member; children: Organization[] }) {
   const { t } = useTranslation('management');
-  const { organization } = useSession();
+  const { actingOrgId } = useWorkspace();
   return (
     <MutationForm {...callbacks} endpoint="/management/membership-requests" action={t('organizations.membership.submitAssignment')} lookupReceipt
       fields={(data) => ({
-        kind: 'assign_child', acting_org_id: organization, target_org_id: noneOrId(data, 'target'),
+        kind: 'assign_child', acting_org_id: actingOrgId, target_org_id: noneOrId(data, 'target'),
         old_membership_id: member.membership_id, reason: text(data, 'reason'),
       })}>
       <Typography>{t('fields.personReference', { displayName: member.display_name, loginName: member.login_name })}</Typography>
+      <Typography variant="body2">{t('workspace.memberAssignment')}</Typography>
       <Field label={t('organizations.membership.receivingOrganization')} name="target" select required defaultValue="">
         {children.map((org) => option(org.id, org.name))}
       </Field>
-      <ReasonField />
+      <NoteField />
     </MutationForm>
   );
 }
 
-export function ChangeDuty({ org, duties, ...callbacks }: FormCallbacks & { org: string; duties: Member[] }) {
+export function ChangeDuty({ org, duties, allowRemove, ...callbacks }: FormCallbacks & { org: string; duties: DutySummary[]; allowRemove: boolean }) {
   const { t } = useTranslation('management');
-  const { organization } = useSession();
+  const { actingOrgId } = useWorkspace();
   return (
     <MutationForm {...callbacks} endpoint="/management/duties" action={t('organizations.duty.submit')} lookupReceipt
       fields={(data) => ({
-        acting_org_id: organization, organization_id: org, candidate_id: noneOrId(data, 'candidate'),
+        acting_org_id: actingOrgId, organization_id: org, candidate_id: noneOrId(data, 'candidate'),
         remove_duty_id: noneOrId(data, 'duty'), reason: text(data, 'reason'),
       })}>
-      <Field label={t('organizations.duty.candidate')} name="candidate" />
-      <Field label={t('organizations.duty.remove')} name="duty" select defaultValue="" slotProps={{ select: { displayEmpty: true } }}>
+      <Field label={t('organizations.duty.candidate')} name="candidate" required={!allowRemove} />
+      {allowRemove && <Field label={t('organizations.duty.remove')} name="duty" select defaultValue="" slotProps={{ select: { displayEmpty: true } }}>
         {option('', t('organizations.duty.keepExisting'))}
-        {duties.map((duty) => option(duty.membership_id, duty.display_name))}
-      </Field>
-      <ReasonField />
+        {duties.map((duty) => option(duty.id, duty.display_name))}
+      </Field>}
+      <NoteField />
     </MutationForm>
   );
 }
 
-export function AccountStatus({ member, ...callbacks }: FormCallbacks & { member: Member }) {
+export function AccountStatus({ member, org, ...callbacks }: FormCallbacks & { member: Member; org: string }) {
   const { t } = useTranslation(['management', 'domain']);
-  const { organization } = useSession();
   return (
     <MutationForm {...callbacks} endpoint={'/management/accounts/' + member.id + '/status'} action={t('organizations.status.save')} lookupReceipt
       confirm={t('organizations.status.warning')} fields={(data) => ({
-        acting_org_id: organization, state: text(data, 'state'), frozen: data.has('frozen'),
+        acting_org_id: org, state: text(data, 'state'), frozen: data.has('frozen'),
         immediate: data.has('immediate'), expected_version: member.version, reason: text(data, 'reason'),
       })}>
       <Typography>{t('fields.personReference', { displayName: member.display_name, loginName: member.login_name })}</Typography>
@@ -177,24 +180,24 @@ export function AccountStatus({ member, ...callbacks }: FormCallbacks & { member
       </Field>
       <FormControlLabel control={<Checkbox name="frozen" defaultChecked={member.frozen} />} label={t('organizations.status.freeze')} />
       <FormControlLabel control={<Checkbox name="immediate" />} label={t('organizations.status.revokeSessions')} />
-      <ReasonField />
+      <NoteField />
     </MutationForm>
   );
 }
 
-export function IssueCredential({ member, purpose, ...callbacks }: FormCallbacks & { member: Member; purpose: string }) {
+export function IssueCredential({ member, org, purpose, ...callbacks }: FormCallbacks & { member: Member; org: string; purpose: string }) {
   const { t } = useTranslation('management');
-  const { organization } = useSession();
   const changeEmail = purpose === 'change';
   const crossBase = member.kind === 'cross_base';
   return (
     <MutationForm {...callbacks} endpoint={'/management/accounts/' + member.id + '/credential-actions'} action={t('organizations.credential.issue')} lookupReceipt
       fields={(data) => ({
-        acting_org_id: organization, purpose, channel: changeEmail ? 'email' : crossBase ? 'in_person' : text(data, 'channel'),
+        acting_org_id: org, purpose, channel: changeEmail ? 'email' : crossBase ? 'in_person' : text(data, 'channel'),
         reason: text(data, 'reason'), email: text(data, 'email'), current_password: text(data, 'password'),
         identity_verified: data.has('verified'),
       })}>
       <Typography>{t('fields.personReference', { displayName: member.display_name, loginName: member.login_name })}</Typography>
+      <Typography variant="body2">{t('workspace.accountImpact')}</Typography>
       {changeEmail && <Field label={t('organizations.credential.newEmail')} name="email" required type="email" />}
       {crossBase && <Typography>{t('organizations.credential.inPerson')}</Typography>}
       {!changeEmail && !crossBase && (
@@ -203,7 +206,7 @@ export function IssueCredential({ member, purpose, ...callbacks }: FormCallbacks
         </Field>
       )}
       <FormControlLabel control={<Checkbox name="verified" required />} label={t('organizations.credential.identityVerified')} />
-      <ReasonField />
+      <NoteField />
       <PasswordField label={t('organizations.credential.adminPassword')} name="password" />
     </MutationForm>
   );

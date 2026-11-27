@@ -12,6 +12,7 @@ import MutationForm, { text } from '../../components/forms/MutationForm';
 import { Resource } from '../../components/common/Feedback';
 import useMailCode from '../../hooks/useMailCode';
 import { useResource } from '../../hooks/useResource';
+import { statusSeverity } from '../../components/common/StatusChip';
 import type { Organization, Result } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 
@@ -39,7 +40,7 @@ function Registration({ code }: { code: string }) {
         <Stack spacing={2}>
           {submitted ? (
             <>
-              <Alert severity="info">{t(submitted.state === 'pending' ? 'registration.pending' : 'registration.received')}</Alert>
+              <Alert severity={statusSeverity(submitted.state) ?? 'info'}>{t(submitted.state === 'pending' ? 'registration.pending' : 'registration.received')}</Alert>
               <Button variant="outlined" onClick={() => setTab('status')}>{t('registration.viewApplication')}</Button>
             </>
           ) : enterCode ? (
@@ -121,7 +122,7 @@ function RegistrationStatus({ code }: { code: string }) {
           setStatus(undefined);
         }} required autoComplete="off" />
       </MutationForm>
-      {status && <Alert severity="info">{status.state === 'approved'
+      {status && <Alert severity={statusSeverity(status.state) ?? 'info'}>{status.state === 'approved'
         ? t('registration.approved') : t('registration.status', { status: label(status.state) })}</Alert>}
       {status?.state === 'pending' && (
         <MutationForm endpoint="/registration/requests/withdraw" action={t('registration.withdraw')}

@@ -1,146 +1,212 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import type { GridColDef } from '@mui/x-data-grid';
-import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import { useTranslation } from 'react-i18next';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { scoped, type AuditEntry, type Result } from '../../api/management';
-import ActionDialog from '../../components/common/ActionDialog';
 import { Failure, Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
+import RecordPage, { RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
 import RecordsGrid, { recordActions } from '../../components/common/RecordsGrid';
+import StatusChip from '../../components/common/StatusChip';
 import Field from '../../components/forms/Field';
 import { option } from '../../components/forms/managementFields';
-import MutationForm, { text } from '../../components/forms/MutationForm';
+import MutationForm from '../../components/forms/MutationForm';
 import { useResource } from '../../hooks/useResource';
 import { useCSVDownload } from '../../hooks/useCSVDownload';
-import { useDomainLabel } from '../../i18n/useDomainLabel';
-import { useSession } from '../../router/session';
+import { useWorkspace } from '../../router/workspaceContext';
 
 const empty: AuditEntry[] = [];
-type Filters = Record<string, string>;
+const actionDebounceMs = 350;
+
+interface AuditFilters {
+  from: string;
+  to: string;
+  action: string;
+  outcome: string;
+}
+
+function auditTimestamp(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+}
+
+function operationPath(listPath: string, id: string, task?: string) {
+  return recordPath(listPath, { operation: id, ...(task && { task }) });
+}
 
 export default function Audit() {
   const { t } = useTranslation(['management', 'navigation']);
-  const { organization } = useSession();
-  const [filters, setFilters] = useState<Filters>({});
-  const [cursor, setCursor] = useState('');
-  const [operation, setOperation] = useState('');
+  const { actingOrgId: organization, root } = useWorkspace();
+  const listPath = root + '/audit';
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [search, setSearch] = useState<AuditFilters & { page?: { organization: string; cursor: string } }>({
+    from: '', to: '', action: '', outcome: '',
+  });
+  const [actionText, setActionText] = useState('');
+  const [composingAction, setComposingAction] = useState(false);
+  const nextAction = actionText.trim();
+  const actionPending = composingAction || nextAction !== search.action;
+  const from = auditTimestamp(search.from);
+  const to = auditTimestamp(search.to);
+  const filters = {
+    ...(from && { from }),
+    ...(to && { to }),
+    ...(search.action && { action: search.action }),
+    ...(search.outcome && { outcome: search.outcome }),
+  };
+  const cursor = search.page?.organization === organization ? search.page.cursor : '';
   const csv = useCSVDownload();
   const query = useResource<{ data: AuditEntry[]; next_cursor?: string }>(
     scoped('audit', organization, cursor ? { ...filters, cursor } : filters),
   );
+  const nextCursor = query.data?.next_cursor;
   const title = t('navigation:pages.audit');
+
+  const setFilter = useCallback((name: keyof AuditFilters, value: string) => {
+    setSearch((current) => current[name] === value ? current : { ...current, [name]: value, page: undefined });
+  }, []);
+
+  useEffect(() => {
+    if (composingAction || nextAction === search.action) return;
+    const timer = window.setTimeout(() => setFilter('action', nextAction), actionDebounceMs);
+    return () => window.clearTimeout(timer);
+  }, [composingAction, nextAction, search.action, setFilter]);
 
   const columns = useMemo<GridColDef<AuditEntry>[]>(() => [
     { field: 'occurred_at', headerName: t('audit.time'), minWidth: 176, valueFormatter: (at: string) => new Date(at).toLocaleString() },
     { field: 'action', headerName: t('audit.action'), minWidth: 190, flex: 1 },
-    { field: 'outcome', headerName: t('audit.outcome'), minWidth: 95, valueFormatter: (outcome: AuditEntry['outcome']) => t(`audit.outcomes.${outcome}`) },
+    {
+      field: 'outcome', headerName: t('audit.outcome'), minWidth: 95,
+      valueFormatter: (outcome: AuditEntry['outcome']) => t(`audit.outcomes.${outcome}`),
+      renderCell: ({ row }) => <StatusChip state={row.outcome} label={t(`audit.outcomes.${row.outcome}`)} />,
+    },
     { field: 'result_code', headerName: t('audit.resultCode'), minWidth: 160 },
     { field: 'actor_id', headerName: t('audit.actor'), minWidth: 170 },
     { field: 'subject_id', headerName: t('audit.subject'), minWidth: 170 },
     recordActions<AuditEntry>(t('fields.actions'), ({ operation_id }) => operation_id ? [{
-      id: 'operation', icon: <ReceiptLongOutlined />, label: t('audit.openOperation'), onClick: () => setOperation(operation_id),
+      id: 'operation', icon: <ReceiptLongOutlined />, label: t('audit.openOperation'), onClick: () => void navigate(operationPath(listPath, operation_id)),
     }] : [], 'operation'),
-  ], [t]);
+  ], [listPath, navigate, t]);
 
-  function search(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const values: Filters = {};
-    for (const name of ['from', 'to']) {
-      const value = text(form, name);
-      if (value) values[name] = new Date(value).toISOString();
-    }
-    for (const name of ['action', 'outcome']) {
-      const value = text(form, name).trim();
-      if (value) values[name] = value;
-    }
-    setFilters(values);
-    setCursor('');
+  const operation = params.get('operation');
+  if (operation) {
+    return <OperationDetail key={operation} id={operation.toLowerCase()} task={params.get('task')} listTitle={title} listPath={listPath} />;
   }
 
   return (
-    <PageContainer title={title} breadcrumbs={[{ title }]}>
+    <PageContainer title={title} breadcrumbs={[{ title }]} onRefresh={query.reload}>
       <Stack spacing={2}>
-        <Box component="form" onSubmit={search} sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: 1.5 }}>
-          <Field label={t('audit.from')} name="from" type="datetime-local" slotProps={{ inputLabel: { shrink: true } }} />
-          <Field label={t('audit.to')} name="to" type="datetime-local" slotProps={{ inputLabel: { shrink: true } }} />
-          <Field label={t('audit.action')} name="action" />
-          <Field label={t('audit.outcome')} name="outcome" select defaultValue="">
+        <Box sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' },
+          alignItems: 'end', gap: 1.5,
+        }}>
+          <Field label={t('audit.from')} name="from" type="datetime-local" value={search.from}
+            onChange={(event) => setFilter('from', event.target.value)} />
+          <Field label={t('audit.to')} name="to" type="datetime-local" value={search.to}
+            onChange={(event) => setFilter('to', event.target.value)} />
+          <Field label={t('audit.action')} name="action" value={actionText} onChange={(event) => setActionText(event.target.value)}
+            slotProps={{ htmlInput: {
+              onCompositionStart: () => setComposingAction(true),
+              onCompositionEnd: () => setComposingAction(false),
+            } }} />
+          <Field label={t('audit.outcome')} name="outcome" select value={search.outcome}
+            onChange={(event) => setFilter('outcome', event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
             {option('', t('audit.anyOutcome'))}
             {(['success', 'denied', 'error'] as const).map((value) => option(value, t(`audit.outcomes.${value}`)))}
           </Field>
-          <Button type="submit" variant="contained">{t('audit.search')}</Button>
-          <Button variant="outlined" disabled={csv.busy} onClick={() => void csv.download(
-            (cursor) => scoped('audit/export', organization, { ...filters, cursor, limit: '100' }), 'openauth-audit.csv',
-          )}>{t(csv.busy ? 'audit.exporting' : 'audit.export')}</Button>
         </Box>
         {csv.error !== undefined && <Failure error={csv.error} />}
-        {query.error ? <Failure error={query.error} retry={query.reload} /> :
-          <RecordsGrid rows={query.data?.data ?? empty} columns={columns} loading={query.loading} />}
+        <RecordsGrid rows={query.data?.data ?? empty} columns={columns} loading={query.loading}
+          error={query.error} onRefresh={query.reload} rowPath={(row) => row.operation_id ? operationPath(listPath, row.operation_id) : undefined}
+          actions={<Button variant="outlined" disabled={csv.busy || actionPending} onClick={() => void csv.download(
+            (cursor) => scoped('audit/export', organization, { ...filters, cursor, limit: '100' }), 'openauth-audit.csv',
+          )}>{t(csv.busy ? 'audit.exporting' : 'audit.exportRecords')}</Button>} />
         <Stack direction="row" spacing={1}>
-          {cursor && <Button onClick={() => setCursor('')}>{t('audit.first')}</Button>}
-          {query.data?.next_cursor && <Button onClick={() => setCursor(query.data?.next_cursor ?? '')}>{t('audit.next')}</Button>}
+          {cursor && <Button onClick={() => setSearch((current) => ({ ...current, page: undefined }))}>{t('audit.first')}</Button>}
+          {nextCursor && <Button disabled={query.loading || actionPending}
+            onClick={() => setSearch((current) => ({ ...current, page: { organization, cursor: nextCursor } }))}>{t('audit.next')}</Button>}
         </Stack>
       </Stack>
-      {operation && <OperationDetail id={operation} onClose={() => setOperation('')} />}
     </PageContainer>
   );
 }
 
-function OperationDetail({ id, onClose }: { id: string; onClose: () => void }) {
+function OperationDetail({ id, task, listTitle, listPath }: { id: string; task: string | null; listTitle: string; listPath: string }) {
   const { t } = useTranslation('management');
-  const label = useDomainLabel();
-  const { organization } = useSession();
-  const query = useResource<Result>(scoped('operations/' + id, organization));
-  const [task, setTask] = useState('');
+  const { actingOrgId: organization } = useWorkspace();
+  const query = useResource<Result>(scoped('operations/' + encodeURIComponent(id), organization, { view: 'work' }));
+  const list = { title: listTitle, path: listPath };
+  const receipt = { title: t('audit.receipt'), path: operationPath(listPath, id) };
+
+  if (task) {
+    return (
+      <RecordPage title={t('audit.taskDetail')} parent={receipt} ancestors={[list]}>
+        <TaskDetail key={task} id={task} operation={id} reload={query.reload} />
+      </RecordPage>
+    );
+  }
+
   return (
-    <ActionDialog title={t('audit.openOperation')} onClose={onClose}>
-      <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{id}</Typography>
-      <Resource query={query}>{(result) => (
-        <Stack spacing={1}>
-          <Typography>{t('fields.state')} {label(result.state)}</Typography>
+    <RecordPage title={receipt.title} parent={list} onRefresh={query.reload}>
+      <Resource query={query} loadingShape="fields">{(result) => (
+        <Stack spacing={2}>
+          <RecordFields fields={[
+            { label: t('audit.operationId'), value: id },
+            { label: t('fields.state'), value: <StatusChip state={result.state} /> },
+          ]} />
           {result.delivery && (
             <>
               <Typography>{t('audit.delivery', result.delivery)}</Typography>
               {!!result.delivery.unconfirmed_closed_events && <Alert severity="warning">{t('applications.lifecycle.closedUnconfirmed')}</Alert>}
-              {result.delivery.pending_event_tasks?.map((id) =>
-                <Button key={id} onClick={() => setTask(id)}>{t('audit.eventTask', { id })}</Button>
+              {result.delivery.pending_event_tasks?.map((taskId) =>
+                <Button key={taskId} component={Link} to={operationPath(listPath, id, taskId)}
+                  sx={{ alignSelf: 'flex-start', textAlign: 'left', overflowWrap: 'anywhere' }}>{t('audit.eventTask', { id: taskId })}</Button>
               )}
-              {result.delivery.mail?.map((mail) => <Typography key={mail.id}>
+              {result.delivery.mail?.map((mail) => <Typography key={mail.id} component="div">
                 {t('audit.mail', { state: mail.state, attempts: mail.attempts })} {mail.last_error_code ?? ''}
-                <Button onClick={() => setTask(mail.id)}>{t('audit.task')}</Button>
+                <Button component={Link} to={operationPath(listPath, id, mail.id)}>{t('audit.task')}</Button>
               </Typography>)}
             </>
           )}
         </Stack>
       )}</Resource>
-      {task && <TaskDetail key={task} id={task} close={() => setTask('')} reload={query.reload} />}
-    </ActionDialog>
+    </RecordPage>
   );
 }
 
-function TaskDetail({ id, close, reload }: { id: string; close: () => void; reload: () => void }) {
+function TaskDetail({ id, operation, reload }: { id: string; operation: string; reload: () => void }) {
   const { t } = useTranslation('management');
-  const { organization } = useSession();
-  const task = useResource<{ state: string; attempts: number; target_version: string; next_attempt_at: string; last_error_code?: string }>(
-    scoped('tasks/' + id, organization),
+  const { actingOrgId: organization } = useWorkspace();
+  const taskPath = 'tasks/' + encodeURIComponent(id);
+  const task = useResource<{ operation_id: string; state: string; attempts: number; target_version: string; next_attempt_at: string; last_error_code?: string }>(
+    scoped(taskPath, organization),
   );
-  return <ActionDialog title={t('audit.task')} onClose={close}>
-    <Resource query={task}>{(info) => (
-      <Stack spacing={1}>
+
+  return (
+    <Resource query={task} loadingShape="fields">{(info) => info.operation_id === operation ? (
+      <Stack spacing={2}>
+        <RecordFields fields={[
+          { label: t('audit.taskId'), value: id },
+          { label: t('fields.state'), value: <StatusChip state={info.state} /> },
+        ]} />
         <Typography>{t(info.state === 'reconciled' ? 'audit.taskReconciled' : 'audit.taskState', {
           state: info.state, attempts: info.attempts, at: new Date(info.next_attempt_at).toLocaleString(),
         })}</Typography>
         {info.last_error_code && <Typography>{info.last_error_code}</Typography>}
-        {info.state === 'pending' && <MutationForm endpoint={'/management/tasks/' + id + '/retry'} action={t('audit.retryTask')}
-          fields={() => ({ acting_org_id: organization, expected_version: info.target_version })} onSuccess={() => { task.reload(); reload(); }}
-          onConflict={task.reload} lookupReceipt />}
+        {info.state === 'pending' && <Box sx={{ maxWidth: '40rem' }}>
+          <MutationForm endpoint={'/management/' + taskPath + '/retry'} action={t('audit.retryTask')}
+            fields={() => ({ acting_org_id: organization, expected_version: info.target_version })} onSuccess={() => { task.reload(); reload(); }}
+            onConflict={task.reload} lookupReceipt />
+        </Box>}
       </Stack>
-    )}</Resource>
-  </ActionDialog>;
+    ) : <RecordMissing />}</Resource>
+  );
 }
