@@ -227,20 +227,27 @@ func CanManageAccount(ctx context.Context, tx *sql.Tx, a session.Actor, target, 
 	if err != nil {
 		return uuid.Nil, err
 	}
-	var member, anywhere, holdsDuty, outside bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM membership WHERE account_id=? AND org_id=? AND live_slot=1),
-		EXISTS(SELECT 1 FROM membership WHERE account_id=? AND live_slot=1),
-		EXISTS(SELECT 1 FROM admin_duty WHERE account_id=? AND live_slot=1),
-		EXISTS(SELECT 1 FROM admin_duty d JOIN organization o ON o.id=d.org_id
-			WHERE d.account_id=? AND d.live_slot=1 AND (o.parent_id IS NULL OR o.parent_id<>?))`,
-		target[:], org[:], target[:], target[:], target[:], org[:]).Scan(&member, &anywhere, &holdsDuty, &outside)
+	var allowed bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account target WHERE target.id=? AND `+ManageAccountScope("?")+`)`,
+		target[:], org[:], org[:]).Scan(&allowed)
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if outside || (anywhere && !member) || (!anywhere && !holdsDuty) {
+	if !allowed {
 		return uuid.Nil, authenticator.ErrForbidden
 	}
 	return duty, nil
+}
+
+// ManageAccountScope returns the organization authorization predicate for target.
+// actingOrg is a fixed SQL expression. A placeholder requires two bind values.
+func ManageAccountScope(actingOrg string) string {
+	return `
+	NOT EXISTS(SELECT 1 FROM admin_duty d JOIN organization o ON o.id=d.org_id
+		WHERE d.account_id=target.id AND d.live_slot=1 AND (o.parent_id IS NULL OR o.parent_id<>` + actingOrg + `))
+	AND (EXISTS(SELECT 1 FROM membership m WHERE m.account_id=target.id AND m.org_id=` + actingOrg + ` AND m.live_slot=1)
+		OR (NOT EXISTS(SELECT 1 FROM membership m WHERE m.account_id=target.id AND m.live_slot=1)
+			AND EXISTS(SELECT 1 FROM admin_duty d WHERE d.account_id=target.id AND d.live_slot=1)))`
 }
 
 func NullableDutyOrg(duty, org uuid.UUID) any {

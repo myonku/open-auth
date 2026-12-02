@@ -14,6 +14,7 @@ type PersonalApplication struct {
 	Name       string           `json:"name"`
 	State      string           `json:"state"`
 	Available  bool             `json:"available"`
+	QuickLogin bool             `json:"quick_login"`
 	BaseMember bool             `json:"base_member"`
 	BaseDuty   bool             `json:"base_duty"`
 	Sources    []PersonalSource `json:"sources"`
@@ -42,11 +43,11 @@ func (p *Service) PersonalApplications(ctx context.Context, a session.Actor) ([]
 		SELECT s.registration_id,s.id,s.kind,g.name FROM live s
 		JOIN membership m ON `+entitlement.GrantedUse+` JOIN organization g ON g.id=s.holder_org_id WHERE m.account_id=?
 	), applications AS (
-		SELECT r.id,r.name,r.state,(`+entitlement.RegistrationAvailable+`) AND c.enabled AS available,
+		SELECT r.id,r.name,r.state,COALESCE((`+entitlement.RegistrationAvailable+`) AND c.enabled,FALSE) AS available,r.launch_uri IS NOT NULL AS has_launch,
 			`+entitlement.BaseMember+` AS base_member,`+entitlement.BaseDuty+` AS base_duty
 		FROM account a JOIN organization o ON o.id=a.home_base_id JOIN app_registration r ON r.base_id=o.id
 		JOIN oidc_client c ON c.registration_id=r.id WHERE a.id=? AND r.state<>'closed'
-	) SELECT r.id,r.name,r.state,r.available,r.base_member,r.base_duty,g.id,COALESCE(g.kind,''),COALESCE(g.name,'')
+	) SELECT r.id,r.name,r.state,r.available,r.available AND r.has_launch,r.base_member,r.base_duty,g.id,COALESCE(g.kind,''),COALESCE(g.name,'')
 		FROM applications r LEFT JOIN grants g ON g.registration_id=r.id
 		WHERE r.base_member OR r.base_duty OR g.id IS NOT NULL ORDER BY r.name,r.id,g.name,g.id`, base[:], a.ID[:], a.ID[:])
 	if err != nil {
@@ -57,7 +58,7 @@ func (p *Service) PersonalApplications(ctx context.Context, a session.Actor) ([]
 	for rows.Next() {
 		var app PersonalApplication
 		var source PersonalSource
-		if err := rows.Scan(&app.ID, &app.Name, &app.State, &app.Available, &app.BaseMember, &app.BaseDuty,
+		if err := rows.Scan(&app.ID, &app.Name, &app.State, &app.Available, &app.QuickLogin, &app.BaseMember, &app.BaseDuty,
 			&source.ID, &source.Kind, &source.Organization); err != nil {
 			return nil, err
 		}

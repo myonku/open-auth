@@ -29,7 +29,7 @@ func (p *Service) Roster(ctx context.Context, a session.Actor, org uuid.UUID, cu
 	}
 	dbx.RequestAudit(ctx).ScopeOrg = org
 	scope := "roster-cursor/" + a.ID.String() + "/" + org.String()
-	anchor, err := p.parseMemberCursor(scope, cursor)
+	anchor, err := p.parsePageCursor(scope, cursor)
 	if err != nil {
 		return page, err
 	}
@@ -53,7 +53,7 @@ func (p *Service) Roster(ctx context.Context, a session.Actor, org uuid.UUID, cu
 	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.display_name,COALESCE(e.display_email,''),IF(a.frozen,'frozen',a.state)
 		FROM membership m JOIN account a ON a.id=m.account_id LEFT JOIN email_claim e ON e.bound_account_id=a.id
 		WHERE m.org_id=? AND m.live_slot=1 AND m.started_at<=UTC_TIMESTAMP(6) AND m.account_id>?
-		ORDER BY m.account_id LIMIT ?`, org[:], anchor.After[:], memberPageSize+1)
+		ORDER BY m.account_id LIMIT ?`, org[:], anchor.After[:], pageSize+1)
 	if err != nil {
 		return page, err
 	}
@@ -69,10 +69,10 @@ func (p *Service) Roster(ctx context.Context, a session.Actor, org uuid.UUID, cu
 	if err := rows.Err(); err != nil {
 		return page, err
 	}
-	if len(page.Data) > memberPageSize {
-		page.Data = page.Data[:memberPageSize]
-		anchor.After = page.Data[memberPageSize-1].ID
-		page.Next, err = p.sealMemberCursor(scope, anchor)
+	if len(page.Data) > pageSize {
+		page.Data = page.Data[:pageSize]
+		anchor.After = page.Data[pageSize-1].ID
+		page.Next, err = p.sealPageCursor(scope, anchor)
 		if err != nil {
 			return page, err
 		}

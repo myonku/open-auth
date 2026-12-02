@@ -16,13 +16,15 @@ import { SimpleTreeView } from '@mui/x-tree-view/SimpleTreeView';
 import { TreeItem, treeItemClasses } from '@mui/x-tree-view/TreeItem';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { EMPTY_ID, scoped, type Application, type Delivery, type Organization, type Result, type Source } from '../../api/management';
-import ActionDialog from '../../components/common/ActionDialog';
+import { get } from '../../api/client';
+import { EMPTY_ID, scoped, type Application, type Delivery, type DirectoryPage, type Organization, type Result, type Source } from '../../api/management';
+import CursorControls from '../../components/common/CursorControls';
 import { Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import RecordPage, { RecordActionButtons, RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
 import RecordsGrid from '../../components/common/RecordsGrid';
-import ResultDialog from '../../components/common/ResultDialog';
+import OperationContent from '../../components/common/OperationContent';
+import OperationResult from '../../components/common/OperationResult';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
 import Field from '../../components/forms/Field';
@@ -30,6 +32,7 @@ import MutationForm, { text } from '../../components/forms/MutationForm';
 import { noneOrId, option, NoteField } from '../../components/forms/managementFields';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useResource } from '../../hooks/useResource';
+import { useCursorPage } from '../../hooks/useCursorPage';
 import { useWorkspace } from '../../router/workspaceContext';
 import ApplicationLifecycle from './ApplicationLifecycle';
 import GrantForm from './GrantForm';
@@ -60,16 +63,64 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
   const { t } = useTranslation(['management', 'public']);
   const label = useDomainLabel();
   const { actingOrgId, kind } = useWorkspace();
-  const [creating, setCreating] = useState(false);
-  const [result, setResult] = useState<Result>();
-  const query = useResource<Application[]>(scoped('registrations', actingOrgId));
-  const directory = useResource<Organization[]>(kind === 'system' ? '/management/directory' : null);
-  const names = new Map(directory.data?.filter((org) => org.kind === 'base').map((org) => [org.id, org.name]));
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const creating = kind === 'system' && params.get('action') === 'create';
+  const [base, setBase] = useState('');
+  const [state, setState] = useState('');
+  const query = useResource<Application[]>(kind === 'organization' ? scoped('registrations', actingOrgId) : null);
+  const page = useCursorPage<Application>(kind === 'system' && !creating
+    ? '/management/registrations/page?' + new URLSearchParams({ base_id: base, state }) : null);
+  const directory = useResource<Organization[]>(kind === 'system' ? '/management/system-organizations/children?include_archived=true' : null, loadBases);
+  const list = kind === 'system' ? page : query;
   const title = useAppTitle();
-  const refresh = () => { query.reload(); directory.reload(); };
+  const refresh = () => { list.reload(); directory.reload(); };
+  if (creating) return (
+    <RecordPage title={t('applications.register.title')} parent={{ title, path: listPath }} onRefresh={refresh}>
+      <OperationContent onClose={() => void navigate(listPath, { replace: true })}>
+        {(finish) => <Resource query={directory} loadingShape="fields">{(organizations) => {
+          const bases = organizations.filter((org) => org.state === 'active');
+          if (!bases.length) return <Alert severity="info">{t('applications.register.noBase')}</Alert>;
+          return (
+            <MutationForm endpoint="/management/registrations" action={t('applications.register.submit')} lookupReceipt
+              onConflict={refresh} onSuccess={finish} fields={(data) => ({
+                base_id: noneOrId(data, 'base'), app_key: text(data, 'key'), name: text(data, 'name'),
+                client_id: text(data, 'client'), audience: text(data, 'audience'), redirect_uri: text(data, 'redirect'),
+                launch_uri: text(data, 'launch').trim() || null,
+                ttl_seconds: Number(text(data, 'ttl')), reason: text(data, 'reason'),
+              })}>
+              <Field label={label('base')} name="base" select defaultValue="" required>{bases.map((base) => option(base.id, base.name))}</Field>
+              <Field label={t('applications.fields.key')} name="key" required />
+              <Field label={t('applications.fields.displayName')} name="name" required />
+              <Field label={t('applications.fields.clientId')} name="client" required />
+              <Field label={t('applications.fields.audience')} name="audience" required />
+              <Field label={t('applications.fields.redirectUri')} type="url" name="redirect" required />
+              <Field label={t('applications.fields.launchUri')} type="url" name="launch" helperText={t('applications.fields.launchHint')}
+                slotProps={{ htmlInput: { maxLength: 2048 } }} />
+              <Field label={t('applications.fields.credentialTtl')} type="number" name="ttl" required defaultValue={86400}
+                slotProps={{ htmlInput: { min: 1, max: 4294967295 } }} />
+              <NoteField />
+            </MutationForm>
+          );
+        }}</Resource>}
+      </OperationContent>
+    </RecordPage>
+  );
   return (
     <PageContainer title={title} breadcrumbs={[{ title }]} onRefresh={refresh}>
-      <RecordsGrid rows={query.data ?? emptyApplications} loading={query.loading} error={query.error} onRefresh={refresh}
+      {kind === 'system' && <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+        <Resource query={directory}>{(bases) => <Field label={t('workspace.base')} select value={base} onChange={(event) => setBase(event.target.value)}
+          slotProps={{ select: { displayEmpty: true } }}>
+          {option('', t('filters.all'))}{bases.map((item) => option(item.id, item.name))}
+        </Field>}</Resource>
+        <Field label={t('fields.state')} select value={state} onChange={(event) => setState(event.target.value)}
+          slotProps={{ select: { displayEmpty: true } }}>
+          {option('', t('filters.all'))}{['provisioning', 'active', 'paused', 'closed'].map((value) => option(value, label(value)))}
+        </Field>
+      </Stack>}
+      <RecordsGrid rows={(kind === 'system' ? page.data?.data : query.data) ?? emptyApplications}
+        loading={list.loading} error={list.error} onRefresh={refresh}
+        hideFooter={kind === 'system'} paginationModel={kind === 'system' ? { page: 0, pageSize: 50 } : undefined}
         rowPath={(row) => listPath + '/' + row.id}
         columns={[
           { field: 'name', headerName: t('applications.fields.application'), flex: 1, minWidth: 140, renderCell: ({ row }) => (
@@ -80,44 +131,28 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
             </Stack>
           ) },
           { field: 'state', headerName: t('fields.state'), minWidth: 100, renderCell: ({ row }) => <StatusChip state={row.state} /> },
-          ...(kind === 'system' ? [{ field: 'base_id', headerName: label('base'), minWidth: 145, valueFormatter: (id: string) => names.get(id) ?? id }] : []),
+          ...(kind === 'system' ? [{ field: 'base_name', headerName: label('base'), minWidth: 145 }] : []),
           { field: 'app_key', headerName: t('applications.fields.key'), minWidth: 140 },
           ...(kind === 'system' ? [{ field: 'client_id', headerName: t('applications.fields.clientId'), minWidth: 160 }] : []),
         ]}
         actions={kind === 'system' && <>
           <Button component={Link} to="/onboarding" variant="outlined">{t('public:onboarding.documents.title')}</Button>
-          <Button variant="contained" startIcon={<AddRounded />} onClick={() => setCreating(true)}>{t('applications.register.title')}</Button>
+          <Button variant="contained" startIcon={<AddRounded />} component={Link} to={recordPath(listPath, { action: 'create' })}>{t('applications.register.title')}</Button>
         </>} />
-      {creating && (
-        <ActionDialog title={t('applications.register.title')} onClose={() => setCreating(false)}>
-          <Resource query={directory} loadingShape="fields">{(organizations) => {
-            const bases = organizations.filter((org) => org.kind === 'base');
-            if (!bases.length) return <Alert severity="info">{t('applications.register.noBase')}</Alert>;
-            return (
-              <MutationForm endpoint="/management/registrations" action={t('applications.register.submit')} lookupReceipt onConflict={query.reload}
-                onSuccess={(value) => { setCreating(false); setResult(value); query.reload(); }}
-                fields={(data) => ({
-                  base_id: noneOrId(data, 'base'), app_key: text(data, 'key'), name: text(data, 'name'),
-                  client_id: text(data, 'client'), audience: text(data, 'audience'), redirect_uri: text(data, 'redirect'),
-                  ttl_seconds: Number(text(data, 'ttl')), reason: text(data, 'reason'),
-                })}>
-                <Field label={label('base')} name="base" select defaultValue="" required>{bases.map((base) => option(base.id, base.name))}</Field>
-                <Field label={t('applications.fields.key')} name="key" required />
-                <Field label={t('applications.fields.displayName')} name="name" required />
-                <Field label={t('applications.fields.clientId')} name="client" required />
-                <Field label={t('applications.fields.audience')} name="audience" required />
-                <Field label={t('applications.fields.redirectUri')} type="url" name="redirect" required />
-                <Field label={t('applications.fields.credentialTtl')} type="number" name="ttl" required defaultValue={86400}
-                  slotProps={{ htmlInput: { min: 1, max: 4294967295 } }} />
-                <NoteField />
-              </MutationForm>
-            );
-          }}</Resource>
-        </ActionDialog>
-      )}
-      {result && <ResultDialog result={result} onClose={() => setResult(undefined)} />}
+      {kind === 'system' && <CursorControls {...page} />}
     </PageContainer>
   );
+}
+
+async function loadBases(path: string, signal: AbortSignal) {
+  const bases: Organization[] = [];
+  let cursor = '';
+  do {
+    const page = await get<DirectoryPage>(path + '&cursor=' + encodeURIComponent(cursor), signal);
+    bases.push(...page.data);
+    cursor = page.next_cursor ?? '';
+  } while (cursor);
+  return bases.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
 }
 
 function ApplicationRecord({ id, listPath, sourceId }: { id: string; listPath: string; sourceId?: string }) {
@@ -130,17 +165,17 @@ function ApplicationRecord({ id, listPath, sourceId }: { id: string; listPath: s
   const [result, setResult] = useState<Result>();
   const query = useResource<Application[]>(scoped('registrations', workspace.actingOrgId, { registration_id: id }));
   const app = query.data?.find((row) => row.id === id);
-  const base = useResource<Organization[]>(app ? '/management/directory/' + app.base_id + '/path' : null);
   const list = { title: useAppTitle(), path: listPath };
   const record = { title: app?.name ?? t('applications.details'), path: listPath + '/' + id };
   const view = params.get('view');
+  const granting = !system && params.get('action') === 'grant';
   const section = system && (view === 'settings' || view === 'lifecycle' || view === 'delivery') ? view : null;
   const showSources = !system || view === 'sources';
   const sources = useResource<Source[]>(app && !sourceId && showSources
     ? scoped('registrations/' + id + '/sources', workspace.actingOrgId) : null);
   const delivery = useResource<Delivery>(app && !sourceId && (section === 'lifecycle' || section === 'delivery')
     ? '/management/registrations/' + id + '/delivery' : null);
-  const refresh = () => { query.reload(); base.reload(); sources.reload(); delivery.reload(); };
+  const refresh = () => { query.reload(); sources.reload(); delivery.reload(); };
   const sourcesPath = system ? recordPath(record.path, { view: 'sources' }) : record.path;
   const tabs = [
     { value: 'overview', title: t('workspace.registrationOverview'), to: record.path },
@@ -155,6 +190,19 @@ function ApplicationRecord({ id, listPath, sourceId }: { id: string; listPath: s
       sourcesPath={sourcesPath} reloadApplication={query.reload} onResult={setResult} result={result} onClear={() => setResult(undefined)} />;
   }
 
+  if (granting) return (
+    <RecordPage title={t('applications.sources.grantTitle')} parent={record} ancestors={[list]} onRefresh={refresh}>
+      <Resource query={query} loadingShape="fields">{() => !app || app.state === 'closed' ? <RecordMissing /> : (
+        <Resource query={sources} loadingShape="fields">{(rows) => {
+          const upstream = rows.filter((source) => source.active && source.organization_id === workspace.actingOrgId && canDistribute(source));
+          return upstream.length ? <OperationContent onSaved={refresh} onClose={() => void navigate(record.path, { replace: true })}>
+            {(finish) => <GrantForm application={app} upstream={upstream} onConflict={refresh} onSuccess={finish} />}
+          </OperationContent> : <RecordMissing />;
+        }}</Resource>
+      )}</Resource>
+    </RecordPage>
+  );
+
   return (
     <RecordPage title={record.title} parent={list} onRefresh={refresh}>
       <Resource query={query} loadingShape="fields">{() => app && (view === null || section || (system && view === 'sources')) ? (
@@ -163,10 +211,10 @@ function ApplicationRecord({ id, listPath, sourceId }: { id: string; listPath: s
             aria-label={t('workspace.registrationSections')} sx={{ minWidth: 0, borderBottom: 1, borderColor: 'divider' }}>
             {tabs.map((tab) => <Tab key={tab.value} component={Link} to={tab.to} value={tab.value} label={tab.title} />)}
           </Tabs>}
-          {section ? <ApplicationLifecycle key={section} application={app} section={section} delivery={delivery} onReload={refresh} onResult={setResult} /> : (
+          {section ? <ApplicationLifecycle key={section} application={app} section={section} delivery={delivery} onReload={refresh} /> : (
             <>
               {view !== 'sources' && <RecordFields fields={[
-                { label: label('base'), value: base.data?.[0]?.name ?? app.base_id },
+                { label: label('base'), value: app.base_name ?? app.base_id },
                 { label: t('fields.state'), value: <StatusChip state={app.state} /> },
                 { label: t('applications.fields.key'), value: app.app_key },
                 ...(system ? [
@@ -174,12 +222,11 @@ function ApplicationRecord({ id, listPath, sourceId }: { id: string; listPath: s
                   { label: t('applications.fields.audience'), value: app.audience },
                 ] : []),
               ]} />}
-              {showSources && <Sources key={app.id} application={app} path={record.path} query={sources} onResult={setResult} />}
+              {showSources && <Sources key={app.id} application={app} path={record.path} query={sources} />}
             </>
           )}
         </Stack>
       ) : <RecordMissing />}</Resource>
-      {result && <ResultDialog result={result} onClose={() => setResult(undefined)} />}
     </RecordPage>
   );
 }
@@ -239,7 +286,7 @@ function SourceRecord({ application, sourceId, appPath, parent, sourcesPath, res
           </Stack> : <RecordMissing />)}
         </Stack>
       ) : <RecordMissing />}</Resource>
-      {result && <ResultDialog result={result} onClose={onClear} />}
+      {result && !action && <OperationResult result={result} onClose={onClear} />}
     </RecordPage>
   );
 }
@@ -249,14 +296,13 @@ function SourceStatus({ source }: { source: Source }) {
   return <StatusChip state={source.active ? 'active' : 'ended'} label={source.active ? undefined : t('applications.sources.ended')} />;
 }
 
-function Sources({ application, path, query, onResult }: {
-  application: Application; path: string; query: ReturnType<typeof useResource<Source[]>>; onResult: (value: Result) => void;
+function Sources({ application, path, query }: {
+  application: Application; path: string; query: ReturnType<typeof useResource<Source[]>>;
 }) {
   const { t } = useTranslation('management');
   const label = useDomainLabel();
   const { actingOrgId, kind } = useWorkspace();
   const navigate = useNavigate();
-  const [granting, setGranting] = useState(false);
   const [tree, setTree] = useState(kind === 'organization');
   const sourcePath = (source: Source) => path + '/sources/' + source.id;
 
@@ -268,7 +314,8 @@ function Sources({ application, path, query, onResult }: {
       const grant = kind === 'organization' && upstream.length > 0 && application.state !== 'closed';
       const toolbar = <>
         <Button onClick={() => setTree(!tree)} aria-pressed={tree}>{t(tree ? 'workspace.sourceList' : 'workspace.sourceTree')}</Button>
-        {grant && <Button variant="contained" startIcon={<AddRounded />} onClick={() => setGranting(true)}>{t('applications.sources.grantTitle')}</Button>}
+        {grant && <Button variant="contained" startIcon={<AddRounded />} component={Link} to={recordPath(path, { action: 'grant' })}>
+          {t('applications.sources.grantTitle')}</Button>}
       </>;
       return (
         <Stack spacing={2}>
@@ -295,11 +342,6 @@ function Sources({ application, path, query, onResult }: {
                 { field: 'id', headerName: t('applications.sources.sourceId'), minWidth: 260 },
               ]} />}
           </Section>
-          {granting && <ActionDialog title={t('applications.sources.grantTitle')} onClose={() => setGranting(false)}>
-            <GrantForm application={application} upstream={upstream} onConflict={query.reload} onSuccess={(value) => {
-              setGranting(false); query.reload(); onResult(value);
-            }} />
-          </ActionDialog>}
         </Stack>
       );
     }}</Resource>

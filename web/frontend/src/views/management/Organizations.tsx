@@ -18,13 +18,11 @@ import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { scoped, type Approval, type DutySummary, type Organization, type OrganizationDetail, type Result } from '../../api/management';
-import ActionDialog from '../../components/common/ActionDialog';
 import { Resource } from '../../components/common/Feedback';
 import OrganizationChildren from '../../components/common/OrganizationChildren';
-import PageContainer from '../../components/common/PageContainer';
 import RecordPage, { RecordActionButtons, RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
-import RecordsGrid from '../../components/common/RecordsGrid';
-import ResultDialog from '../../components/common/ResultDialog';
+import OperationContent from '../../components/common/OperationContent';
+import OperationResult from '../../components/common/OperationResult';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
 import WorkspaceLinks from '../../components/common/WorkspaceLinks';
@@ -34,6 +32,7 @@ import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useSession } from '../../router/session';
 import { orgPath, useWorkspace } from '../../router/workspaceContext';
 import { ChangeDuty, CreateOrganization, EditOrganization } from './OrganizationForms';
+import SystemOrganizationTree from './SystemOrganizationTree';
 
 const directoryPath = '/system/organizations';
 const empty: Organization[] = [];
@@ -48,22 +47,20 @@ export default function Organizations() {
 
 function OrganizationDirectory() {
   const { t } = useTranslation(['management', 'navigation']);
-  const { actingOrgId } = useWorkspace();
-  const query = useResource<Organization[]>(scoped('organizations', actingOrgId));
-  const [creating, setCreating] = useState(false);
-  const [result, setResult] = useState<Result>();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const creating = params.get('action') === 'create';
+  const query = useResource<Organization[]>(creating ? '/management/directory' : null);
   const title = t('navigation:pages.organizations');
-  return (
-    <PageContainer title={title} breadcrumbs={[{ title }]} onRefresh={query.reload}>
-      <OrganizationGrid rows={query.data ?? empty} query={query} path={(row) => directoryPath + '/' + row.id}
-        create={() => setCreating(true)} />
-      {creating && <ActionDialog title={t('organizations.actions.createOrganization')} onClose={() => setCreating(false)}>
-        <Resource query={query} loadingShape="fields">{(data) => <CreateOrganization organizations={data}
-          onSuccess={(value) => { setCreating(false); setResult(value); query.reload(); }} onConflict={query.reload} />}</Resource>
-      </ActionDialog>}
-      {result && <ResultDialog result={result} onClose={() => setResult(undefined)} />}
-    </PageContainer>
+  if (creating) return (
+    <RecordPage title={t('organizations.actions.createOrganization')} parent={{ title, path: directoryPath }} onRefresh={query.reload}>
+      <OperationContent onSaved={query.reload} onClose={() => void navigate(directoryPath, { replace: true })}>
+        {(finish) => <Resource query={query} loadingShape="fields">{(data) => <CreateOrganization organizations={data}
+          onSuccess={finish} onConflict={query.reload} />}</Resource>}
+      </OperationContent>
+    </RecordPage>
   );
+  return <SystemOrganizationTree />;
 }
 
 function OrganizationRecord({ target, child }: { target: string; child: boolean }) {
@@ -78,13 +75,12 @@ function OrganizationRecord({ target, child }: { target: string; child: boolean 
   const [params] = useSearchParams();
   const action = params.get('action');
   const query = useResource<OrganizationDetail>(scoped('organizations/' + target, actingOrgId));
-  const [creating, setCreating] = useState(false);
-  const [childRevision, setChildRevision] = useState(0);
   const [result, setResult] = useState<Result>();
+  const [revision, setRevision] = useState(0);
   const org = query.data;
 
   const path = system ? directoryPath + '/' + target : child ? root + '/children/' + target : root;
-  const parent = system ? { title: t('navigation:pages.organizations'), path: directoryPath }
+  const parent = system ? { title: t('navigation:pages.organizations'), path: recordPath(directoryPath, { node: target }) }
     : child && workspace.kind === 'organization' ? { title: workspace.name, path: root }
     : { title: t('navigation:pages.orgWorkspace'), path: '/orgs' };
   const allowed = org && (!child || org.parent_id === actingOrgId);
@@ -102,19 +98,31 @@ function OrganizationRecord({ target, child }: { target: string; child: boolean 
     ...(archive ? [{ id: 'archive', label: t('organizations.actions.archive'), icon: <ArchiveOutlined />, color: 'error' as const,
       onClick: () => void navigate(recordPath(path, { action: 'archive' })) }] : []),
   ];
-  const refresh = () => { query.reload(); reloadSession(); };
+  const refresh = () => { query.reload(); reloadSession(); setRevision((value) => value + 1); };
   const finish = (value: Result) => {
     refresh();
     setResult(value);
-    setCreating(false);
     if (action) void navigate(path, { replace: true });
   };
+
+  if (action === 'create' || action === 'duty') return (
+    <RecordPage title={t(action === 'duty' ? 'workspace.childDuty' : 'organizations.actions.createOrganization')}
+      parent={{ title, path }} ancestors={[parent]} scopeTarget={org?.name} onRefresh={refresh}>
+      <Resource query={query} loadingShape="fields">{(row) => {
+        if (action === 'duty' && child && allowed && row.state === 'active') return <ChildDuty key={revision} target={target} path={path} edit />;
+        if (action !== 'create' || !canCreate) return <RecordMissing />;
+        return <OperationContent onSaved={refresh} onClose={() => void navigate(path, { replace: true })}>
+          {(onSuccess) => <CreateOrganization parent={row} organizations={empty} onSuccess={onSuccess} onConflict={refresh} />}
+        </OperationContent>;
+      }}</Resource>
+    </RecordPage>
+  );
 
   return (
     <RecordPage title={edit ? t(action === 'archive' ? 'organizations.dialog.archive' : 'organizations.dialog.rename') : title}
       scopeTarget={allowed && (child || system || edit) ? org.name : undefined}
       returnToParent={Boolean(system || child || edit)}
-      parent={edit ? { title, path } : parent} ancestors={edit ? [parent] : []} onRefresh={edit ? refresh : undefined}>
+      parent={edit ? { title, path } : parent} ancestors={edit ? [parent] : []} onRefresh={refresh}>
       <Resource query={query} loadingShape="fields">{(row) => allowed && (!action || edit) ? (
         <Stack spacing={2}>
           <RecordFields fields={[
@@ -151,29 +159,23 @@ function OrganizationRecord({ target, child }: { target: string; child: boolean 
                 ...(!system && !child ? [{ title: t('navigation:pages.grants'), path: root + '/grants', icon: <AppsRounded fontSize="small" />,
                   description: t('navigation:entry.organizationGrants') }] : []),
               ]} />}
-              {child && <ChildDuty target={target} onResult={finish} />}
+              {child && row.state === 'active' && <ChildDuty key={revision} target={target} path={path} />}
               {(showPending || canCreate) && <Box sx={{
                 display: 'grid', alignItems: 'start', gap: 2,
                 gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: showPending && canCreate ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' },
               }}>
-                {canCreate && <OrganizationChildren key={row.id + ':' + childRevision} parent={row.id}
+                {canCreate && <OrganizationChildren key={revision} parent={row.id} system={system}
                   href={(id) => system ? directoryPath + '/' + id : root + '/children/' + id}
-                  action={<Button size="small" variant="outlined" startIcon={<AddRounded />} onClick={() => setCreating(true)}>
+                  action={<Button size="small" variant="outlined" startIcon={<AddRounded />} component={Link} to={recordPath(path, { action: 'create' })}>
                     {t('organizations.actions.createOrganization')}
                   </Button>} />}
-                {showPending && <PendingApprovals actingOrgId={actingOrgId} path={root + '/approvals'} />}
+                {showPending && <PendingApprovals key={revision} actingOrgId={actingOrgId} path={root + '/approvals'} />}
               </Box>}
             </>
           )}
         </Stack>
       ) : <RecordMissing />}</Resource>
-      {creating && org && <ActionDialog title={t('organizations.actions.createOrganization')} onClose={() => setCreating(false)}>
-        <CreateOrganization parent={org} organizations={empty} onSuccess={(value) => {
-          setChildRevision((revision) => revision + 1);
-          finish(value);
-        }} onConflict={refresh} />
-      </ActionDialog>}
-      {result && <ResultDialog result={result} onClose={() => setResult(undefined)} />}
+      {result && !action && <OperationResult result={result} onClose={() => setResult(undefined)} />}
     </RecordPage>
   );
 }
@@ -200,32 +202,18 @@ function PendingApprovals({ actingOrgId, path }: { actingOrgId: string; path: st
   );
 }
 
-function OrganizationGrid({ rows, query, path, create }: {
-  rows: Organization[];
-  query: { error?: unknown; loading: boolean; reload: () => void };
-  path: (row: Organization) => string;
-  create?: () => void;
-}) {
-  const { t } = useTranslation('management');
-  const label = useDomainLabel();
-  return (
-    <RecordsGrid rows={rows} rowPath={path} error={query.error} loading={query.loading} onRefresh={query.reload}
-      columns={[
-        { field: 'name', headerName: t('fields.organization'), flex: 1, minWidth: 150 },
-        { field: 'kind', headerName: t('organizations.columns.kind'), minWidth: 95, valueFormatter: label },
-        { field: 'state', headerName: t('fields.state'), minWidth: 95, renderCell: ({ row }) => <StatusChip state={row.state} /> },
-      ]}
-      actions={create && <Button variant="contained" startIcon={<AddRounded />} onClick={create}>{t('organizations.actions.createOrganization')}</Button>} />
-  );
-}
-
-function ChildDuty({ target, onResult }: { target: string; onResult: (result: Result) => void }) {
+function ChildDuty({ target, path, edit }: { target: string; path: string; edit?: boolean }) {
   const { t } = useTranslation('management');
   const { actingOrgId } = useWorkspace();
-  const [changing, setChanging] = useState(false);
+  const navigate = useNavigate();
   const query = useResource<DutySummary[]>(scoped('duties', actingOrgId, { target_org_id: target }));
+  if (edit) return <OperationContent onSaved={query.reload} onClose={() => void navigate(path, { replace: true })}>
+    {(finish) => <Resource query={query} loadingShape="fields">{(duties) => (
+      <ChangeDuty org={target} duties={duties} allowRemove onConflict={query.reload} onSuccess={finish} />
+    )}</Resource>}
+  </OperationContent>;
   return (
-    <Section title={t('workspace.childDuty')} action={query.data && <Button variant="outlined" size="small" onClick={() => setChanging(true)}>
+    <Section title={t('workspace.childDuty')} action={query.data && <Button variant="outlined" size="small" component={Link} to={recordPath(path, { action: 'duty' })}>
       {t('organizations.actions.changeDuty')}
     </Button>}>
       <Resource query={query} loadingShape="fields">{(duties) => (
@@ -233,10 +221,6 @@ function ChildDuty({ target, onResult }: { target: string; onResult: (result: Re
           {duties.length ? <List disablePadding dense>{duties.map((duty) => <ListItem key={duty.id} disableGutters divider>
             <ListItemText primary={duty.display_name} sx={{ overflowWrap: 'anywhere' }} />
           </ListItem>)}</List> : <Typography variant="body2" color="text.secondary">{t('workspace.noDuties')}</Typography>}
-          {changing && <ActionDialog title={t('workspace.childDuty')} onClose={() => setChanging(false)}>
-            <ChangeDuty org={target} duties={duties} allowRemove onConflict={query.reload}
-              onSuccess={(result) => { setChanging(false); query.reload(); onResult(result); }} />
-          </ActionDialog>}
         </>
       )}</Resource>
     </Section>

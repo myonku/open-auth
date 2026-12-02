@@ -14,7 +14,6 @@ import type { Profile } from '../api/management';
 import useNotifications from '../hooks/useNotifications/useNotifications';
 import { useResource } from '../hooks/useResource';
 import { useSession } from '../router/session';
-import { orgPath } from '../router/workspaceContext';
 
 export default function AccountMenu() {
   const { t } = useTranslation('navigation');
@@ -57,12 +56,6 @@ export default function AccountMenu() {
         anchorOrigin={{ horizontal: 'right', vertical: 'bottom' }}>
         <ListSubheader>{me.display_name}</ListSubheader>
         <MenuItem component={Link} to="/account" onClick={() => setAnchor(null)}>{t('pages.account')}</MenuItem>
-        {me.duties.length > 0 && <ListSubheader>{t('accountMenu.actingOrganization')}</ListSubheader>}
-        {me.duties.map((duty) => (
-          <MenuItem key={duty.id} component={Link} to={orgPath(duty.organization_id)} onClick={() => setAnchor(null)}>
-            {duty.name}
-          </MenuItem>
-        ))}
         <MenuItem onClick={logout}><ListItemIcon><LogoutRounded fontSize="small" /></ListItemIcon>{t('accountMenu.signOut')}</MenuItem>
       </Menu>
     </>

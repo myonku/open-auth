@@ -170,6 +170,29 @@ func validAddress(value string) bool {
 	return err == nil && host != "" && portErr == nil && number > 0 && number <= 65535
 }
 
+const LaunchParameter = "open_auth_launch"
+
+// LaunchURL validates an administrator-configured browser destination.
+func LaunchURL(value string, allowLoopback bool) *url.URL {
+	if len(value) > 2048 || strings.ContainsAny(value, "\\\t\r\n#") {
+		return nil
+	}
+	u, err := url.Parse(value)
+	if err != nil {
+		return nil
+	}
+	params, err := url.ParseQuery(u.RawQuery)
+	if err != nil || params.Has(LaunchParameter) {
+		return nil
+	}
+	originAndPath := *u
+	originAndPath.RawQuery, originAndPath.ForceQuery = "", false
+	if publicURL(originAndPath.String(), allowLoopback) == nil {
+		return nil
+	}
+	return u
+}
+
 func publicURL(value string, allowLoopback bool) *url.URL {
 	u, err := url.Parse(value)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.ForceQuery || strings.Contains(value, "#") {

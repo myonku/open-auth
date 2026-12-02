@@ -110,8 +110,9 @@ func (p *Service) DutySummary(ctx context.Context, a session.Actor, acting, targ
 
 type MemberDetail struct {
 	Member
-	Base      uuid.UUID `json:"base_id"`
-	CanManage bool      `json:"can_manage"`
+	Base              uuid.UUID `json:"base_id"`
+	CanManage         bool      `json:"can_manage"`
+	ActivationChannel string    `json:"activation_channel,omitempty"`
 }
 
 func (p *Service) MemberDetail(ctx context.Context, a session.Actor, org, id uuid.UUID) (MemberDetail, error) {
@@ -124,7 +125,7 @@ func (p *Service) MemberDetail(ctx context.Context, a session.Actor, org, id uui
 	if err := checkAuditScope(ctx, tx, a, org); err != nil {
 		return out, err
 	}
-	members, err := members(ctx, tx, a, org, uuid.Nil, "", id)
+	members, err := members(ctx, tx, a, org, uuid.Nil, MemberFilter{}, id)
 	if err != nil {
 		return out, err
 	}
@@ -132,7 +133,9 @@ func (p *Service) MemberDetail(ctx context.Context, a session.Actor, org, id uui
 		return out, authenticator.ErrMissing
 	}
 	out.Member = members[0]
-	if err := tx.QueryRowContext(ctx, "SELECT home_base_id FROM account WHERE id=?", id[:]).Scan(&out.Base); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT home_base_id,IF(state<>'pending','',IF(EXISTS(
+		SELECT 1 FROM email_claim e WHERE e.account_id=account.id AND e.kind='reservation' AND e.expires_at>UTC_TIMESTAMP(6)
+	),'email','in_person')) FROM account WHERE id=?`, id[:]).Scan(&out.Base, &out.ActivationChannel); err != nil {
 		return out, err
 	}
 	_, err = organization.CanManageAccount(ctx, tx, a, id, org)

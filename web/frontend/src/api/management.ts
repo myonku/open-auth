@@ -2,19 +2,26 @@ export const EMPTY_ID = '00000000-0000-0000-0000-000000000000';
 
 export interface Relation { id: string; organization_id: string; name: string }
 export interface Person { id: string; display_name: string; login_name: string; state: string; frozen: boolean; version: string }
-export interface Me extends Person { email: string; phone: string; system_admin: boolean; base_id: string; duties: Relation[]; memberships: Relation[] }
+export interface Me extends Person {
+  email: string; phone: string; system_admin: boolean; base_id: string; navigation_scope: string;
+  duties: Relation[]; memberships: Relation[];
+}
 export interface Organization { id: string; parent_id: string; name: string; kind: string; state: string; version: string }
 export interface OrganizationDetail extends Organization {
   path: Organization[]; in_custody: boolean;
   bootstrap?: { id: string; state: string; candidate_accepted_at?: string };
 }
 export interface DirectoryNode extends Organization { has_children: boolean }
-export interface DirectoryPage { data: DirectoryNode[]; next_cursor?: string }
+export interface CursorPage<T> { data: T[]; next_cursor?: string }
+export type DirectoryPage = CursorPage<DirectoryNode>;
 export interface DutySummary { id: string; display_name: string }
 export type AccountKind = 'standard' | 'cross_base';
 export interface Member extends Person { membership_id: string; kind?: AccountKind }
-export interface MemberDetail extends Member { base_id: string; can_manage: boolean }
-export interface MembersPage { data: Member[]; next_cursor?: string }
+export interface MemberDetail extends Member { base_id: string; can_manage: boolean; activation_channel?: 'email' | 'in_person' }
+export interface PendingActivation extends Person {
+  kind: AccountKind; activation_state: string; channel?: string;
+  mail_state?: 'pending' | 'sent' | 'cancelled' | 'failed'; action_expires_at?: string;
+}
 export interface RosterMember { id: string; display_name: string; email: string; state: string }
 export interface RosterPage { data: RosterMember[]; next_cursor?: string }
 export interface Approval {
@@ -25,7 +32,9 @@ export interface Approval {
 }
 export interface Application {
   id: string; base_id: string; name: string; app_key: string; state: string; client_id: string; audience: string;
+  base_name: string;
   version: string; has_logo: boolean; branding_version: string; redirect_uri?: string; ttl_seconds?: number;
+  launch_uri?: string;
   sync_display_name: boolean; credential_version: string; oidc_secret_version: string;
 }
 export interface Source {
@@ -34,6 +43,7 @@ export interface Source {
 }
 export interface PersonalApplication {
   id: string; name: string; state: string; available: boolean; base_member: boolean; base_duty: boolean;
+  quick_login: boolean;
   sources: { id: string; kind: string; organization: string }[];
 }
 export interface Result {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import EditOutlined from '@mui/icons-material/EditOutlined';
 import GroupOutlined from '@mui/icons-material/GroupOutlined';
 import KeyOutlined from '@mui/icons-material/KeyOutlined';
@@ -9,19 +9,24 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams, useSearchParams } from 'react-router';
-import { EMPTY_ID, scoped, type Member, type MemberDetail, type MembersPage, type Organization, type OrganizationDetail, type Result } from '../../api/management';
-import ActionDialog from '../../components/common/ActionDialog';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { EMPTY_ID, scoped, type Member, type MemberDetail, type Organization, type OrganizationDetail, type Result } from '../../api/management';
+import CursorControls from '../../components/common/CursorControls';
 import { Failure, Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import RecordPage, { RecordActionButtons, RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
 import RecordsGrid, { type RecordAction } from '../../components/common/RecordsGrid';
-import ResultDialog from '../../components/common/ResultDialog';
+import OperationContent from '../../components/common/OperationContent';
+import OperationResult from '../../components/common/OperationResult';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
 import Field from '../../components/forms/Field';
+import { option } from '../../components/forms/managementFields';
 import { useCSVDownload } from '../../hooks/useCSVDownload';
 import { useResource } from '../../hooks/useResource';
+import { useCursorPage } from '../../hooks/useCursorPage';
+import { useTextFilter } from '../../hooks/useTextFilter';
+import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useSession } from '../../router/session';
 import { useWorkspace } from '../../router/workspaceContext';
 import { AccountStatus, AssignMember, ChangeMember, CreateAccount, EditAccountName, IssueCredential } from './OrganizationForms';
@@ -62,22 +67,26 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
   const global = org === EMPTY_ID;
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [modal, setModal] = useState<'create' | 'add'>();
+  const mode = accountId ? null : params.get('action');
   const [result, setResult] = useState<{ accountId?: string; value: Result }>();
-  const [search, setSearch] = useState('');
-  const [cursors, setCursors] = useState(['']);
-  const form = useId();
+  const name = useTextFilter(160);
+  const [state, setState] = useState('');
+  const [frozen, setFrozen] = useState('');
+  const [kind, setKind] = useState('');
+  const filters = { q: name.value, state, frozen, kind };
   const csv = useCSVDownload();
   const accountKind = useAccountKind();
+  const label = useDomainLabel();
   const title = t(global ? 'navigation:pages.accounts' : 'navigation:pages.members');
   const organization = useResource<OrganizationDetail>(global ? null : scoped('organizations/' + org, workspace.actingOrgId));
-  const directory = useResource<Organization[]>(global && modal === 'create' ? '/management/directory' : null);
+  const directory = useResource<Organization[]>(global && mode === 'create' ? '/management/directory' : null);
   const children = useResource<Organization[]>(accountId && workspace.kind === 'organization' ? scoped('organizations', org) : null);
   const childOptions = children.data?.filter((item) => item.parent_id === org && item.state === 'active') ?? [];
-  const accounts = useResource<MembersPage>(accountId ? null : scoped('accounts', org, { q: search, cursor: cursors.at(-1) ?? '' }));
+  const accounts = useCursorPage<Member>(accountId || mode ? null : scoped('accounts', org, filters));
   const detail = useResource<MemberDetail>(accountId ? scoped('accounts/' + accountId, org) : null);
   const parentCrumb = { title: organization.data?.name ?? t('fields.organization'), path: parent };
-  const receipt = result && result.accountId === accountId && <ResultDialog result={result.value} onClose={() => setResult(undefined)} />;
+  const receipt = result && !params.has('action') && result.accountId === accountId
+    && <OperationResult result={result.value} onClose={() => setResult(undefined)} />;
 
   useEffect(() => {
     setResult((current) => current?.accountId === accountId ? current : undefined);
@@ -88,6 +97,7 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
     detail.reload();
     children.reload();
     organization.reload();
+    directory.reload();
     reloadSession();
   }
 
@@ -160,7 +170,9 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
               {edit.id === 'assign' && <AssignMember member={member} children={childOptions} {...callbacks} />}
               {edit.id === 'status' && <AccountStatus org={org} member={member} {...callbacks} />}
               {(edit.id === 'activate' || edit.id === 'reset' || edit.id === 'change') &&
-                <IssueCredential org={org} member={member} purpose={edit.id} {...callbacks} />}
+                <OperationContent key={edit.id} onSaved={refresh} onClose={() => void navigate(record.path, { replace: true })}>
+                  {(finish) => <IssueCredential org={org} member={member} purpose={edit.id} onSuccess={finish} onConflict={refresh} />}
+                </OperationContent>}
             </Box>}
           </Stack>
         )}</Resource>
@@ -169,15 +181,36 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
     );
   }
 
-  const onSuccess = (value: Result) => { setModal(undefined); setResult({ value }); refresh(); };
+  if (mode === 'create' || (mode === 'add' && !global)) {
+    const creating = mode === 'create';
+    const heading = t(creating ? 'organizations.actions.createAccount' : 'organizations.actions.addMember');
+    const operation = <OperationContent onSaved={refresh} onClose={() => void navigate(path, { replace: true })}>
+      {(finish) => !creating ? <ChangeMember org={org} onSuccess={finish} onConflict={refresh} />
+        : global ? <Resource query={directory}>{(data) => <CreateAccount org={org} organizations={data} onSuccess={finish} onConflict={refresh} />}</Resource>
+        : <CreateAccount org={org} organizations={[]} onSuccess={finish} onConflict={refresh} />}
+    </OperationContent>;
+    return <RecordPage title={heading} parent={{ title, path }} ancestors={global ? [] : [parentCrumb]} onRefresh={refresh}>
+      {global ? operation : <Resource query={organization} loadingShape="fields">
+        {(row) => row.state === 'active' ? operation : <RecordMissing />}
+      </Resource>}
+    </RecordPage>;
+  }
   const table = (
     <Stack spacing={2}>
-      <Box component="form" id={form} onSubmit={(event) => {
-        event.preventDefault();
-        setSearch(String(new FormData(event.currentTarget).get('q') ?? '').trim());
-        setCursors(['']);
-      }}>
-        <Field label={t('organizations.memberSearch')} name="q" slotProps={{ htmlInput: { maxLength: 160 } }} />
+      <Box sx={{ display: 'grid', gap: 1, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 12rem), 1fr))' }}>
+        <Field label={t('organizations.memberSearch')} name="q" {...name.field} />
+        <Field label={t('fields.state')} select name="state" value={state}
+          onChange={(event) => setState(event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
+          {option('', t('filters.all'))}{['pending', 'active', 'disabled'].map((value) => option(value, label(value)))}
+        </Field>
+        <Field label={t('filters.frozen')} select name="frozen" value={frozen}
+          onChange={(event) => setFrozen(event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
+          {option('', t('filters.all'))}{option('true', label('frozen'))}{option('false', t('filters.unfrozen'))}
+        </Field>
+        {global && <Field label={t('organizations.account.kind')} select name="kind" value={kind}
+          onChange={(event) => setKind(event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
+          {option('', t('filters.all'))}{option('standard', t('organizations.account.standard'))}{option('cross_base', t('organizations.account.crossBase'))}
+        </Field>}
       </Box>
       {csv.error !== undefined && <Failure error={csv.error} />}
       <RecordsGrid rows={accounts.data?.data ?? empty} loading={accounts.loading} error={accounts.error} onRefresh={accounts.reload}
@@ -195,24 +228,15 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
           { field: 'id', headerName: t('fields.accountId'), minWidth: 260 },
         ]}
         actions={<>
-          <Button variant="outlined" disabled={csv.busy || Boolean(accounts.error)} onClick={() => void csv.download(
-            (cursor) => scoped('accounts/export', org, { cursor, q: search }), 'openauth-members.csv',
+          <Button variant="outlined" disabled={csv.busy || name.pending || Boolean(accounts.error)} onClick={() => void csv.download(
+            (cursor) => scoped('accounts/export', org, { ...filters, cursor }), 'openauth-members.csv',
           )}>{t(csv.busy ? 'audit.exporting' : 'audit.export')}</Button>
-          <Button variant="outlined" type="submit" form={form}>{t('audit.search')}</Button>
-          {!global && organization.data?.state === 'active' && <Button variant="outlined" onClick={() => setModal('add')}>{t('organizations.actions.addMember')}</Button>}
+          {!global && organization.data?.state === 'active' && <Button variant="outlined" component={Link} to={recordPath(path, { action: 'add' })}>{t('organizations.actions.addMember')}</Button>}
           {(global || organization.data?.state === 'active') && (
-            <Button variant="contained" startIcon={<PersonAddOutlined />} onClick={() => setModal('create')}>{t('organizations.actions.createAccount')}</Button>
+            <Button variant="contained" startIcon={<PersonAddOutlined />} component={Link} to={recordPath(path, { action: 'create' })}>{t('organizations.actions.createAccount')}</Button>
           )}
         </>} />
-      <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
-        <Button disabled={cursors.length < 2 || accounts.loading} onClick={() => setCursors((values) => values.slice(0, -1))}>
-          {t('common:actions.previousPage')}
-        </Button>
-        <Button disabled={!accounts.data?.next_cursor || accounts.loading}
-          onClick={() => { const next = accounts.data?.next_cursor; if (next) setCursors((values) => [...values, next]); }}>
-          {t('common:actions.nextPage')}
-        </Button>
-      </Stack>
+      <CursorControls {...accounts} loading={accounts.loading || name.pending} />
     </Stack>
   );
 
@@ -221,11 +245,6 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
       back={workspace.kind === 'system' && !global ? { to: parent } : undefined}
       breadcrumbs={[...(!global ? [parentCrumb] : []), { title }]}>
       {global ? table : <Resource query={organization} loadingShape="fields">{() => table}</Resource>}
-      {modal && <ActionDialog title={t(modal === 'add' ? 'organizations.actions.addMember' : 'organizations.actions.createAccount')} onClose={() => setModal(undefined)}>
-        {modal === 'add' ? <ChangeMember org={org} onSuccess={onSuccess} onConflict={refresh} />
-          : global ? <Resource query={directory}>{(data) => <CreateAccount org={org} organizations={data} onSuccess={onSuccess} onConflict={refresh} />}</Resource>
-          : <CreateAccount org={org} organizations={[]} onSuccess={onSuccess} onConflict={refresh} />}
-      </ActionDialog>}
       {receipt}
     </PageContainer>
   );

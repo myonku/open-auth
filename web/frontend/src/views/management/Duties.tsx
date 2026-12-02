@@ -1,16 +1,15 @@
-import { useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
-import { useParams } from 'react-router';
-import { scoped, type Member, type OrganizationDetail, type Result } from '../../api/management';
-import ActionDialog from '../../components/common/ActionDialog';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { scoped, type Member, type OrganizationDetail } from '../../api/management';
 import { Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import RecordsGrid from '../../components/common/RecordsGrid';
-import ResultDialog from '../../components/common/ResultDialog';
+import OperationContent from '../../components/common/OperationContent';
+import RecordPage, { RecordMissing, recordPath } from '../../components/common/RecordPage';
 import StatusChip from '../../components/common/StatusChip';
 import { useResource } from '../../hooks/useResource';
 import { useSession } from '../../router/session';
@@ -28,14 +27,27 @@ function DutyDirectory({ org }: { org: string }) {
   const { me, reload } = useSession();
   const workspace = useWorkspace();
   const system = workspace.kind === 'system';
-  const [changing, setChanging] = useState(false);
-  const [result, setResult] = useState<Result>();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
   const organization = useResource<OrganizationDetail>(scoped('organizations/' + org, workspace.actingOrgId));
   const duties = useResource<Member[]>(scoped('duties', org));
   const title = t('navigation:pages.duties');
   const purpose = t(system ? 'workspace.systemDuty' : 'workspace.rootDuty');
   const parentPath = system ? '/system/organizations/' + org : workspace.root;
+  const path = parentPath + '/duties';
   const refresh = () => { duties.reload(); organization.reload(); reload(); };
+
+  if (params.get('action') === 'change') return (
+    <RecordPage title={t('organizations.actions.changeDuty')} parent={{ title, path }} scopeTarget={organization.data?.name} onRefresh={refresh}>
+      <Resource query={organization} loadingShape="fields">{(target) => target.state !== 'active' ? <RecordMissing /> : (
+        <OperationContent onSaved={refresh} onClose={() => void navigate(path, { replace: true })}>
+          {(finish) => <Resource query={duties}>{(data) => <ChangeDuty org={org} allowRemove={system}
+            duties={data.filter((row) => row.id !== me.id).map((row) => ({ id: row.membership_id, display_name: row.display_name }))}
+            onConflict={refresh} onSuccess={finish} />}</Resource>}
+        </OperationContent>
+      )}</Resource>
+    </RecordPage>
+  );
 
   return (
     <PageContainer title={title} onRefresh={refresh} scopeTarget={system ? organization.data?.name : undefined}
@@ -54,15 +66,10 @@ function DutyDirectory({ org }: { org: string }) {
               { field: 'login_name', headerName: t('common:fields.loginName'), minWidth: 150 },
               { field: 'membership_id', headerName: t('organizations.columns.dutyId'), minWidth: 260 },
             ]}
-            actions={target.state === 'active' && <Button variant="contained" onClick={() => setChanging(true)}>{t('organizations.actions.changeDuty')}</Button>} />
+            actions={target.state === 'active' && <Button variant="contained" component={Link} to={recordPath(path, { action: 'change' })}>
+              {t('organizations.actions.changeDuty')}</Button>} />
         </Stack>
       )}</Resource>
-      {changing && <ActionDialog title={purpose} onClose={() => setChanging(false)}>
-        <Resource query={duties}>{(data) => <ChangeDuty org={org} allowRemove={system}
-          duties={data.filter((row) => row.id !== me.id).map((row) => ({ id: row.membership_id, display_name: row.display_name }))}
-          onConflict={refresh} onSuccess={(value) => { setChanging(false); setResult(value); refresh(); }} />}</Resource>
-      </ActionDialog>}
-      {result && <ResultDialog result={result} onClose={() => setResult(undefined)} />}
     </PageContainer>
   );
 }

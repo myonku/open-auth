@@ -126,6 +126,12 @@ func serve(settings config.Settings, deps *dependencies, gate *access.Gate, page
 		delivery.Worker{DB: deps.db}.Run(ctx, deps.platform.Applications.CloseDue)
 	}()
 	defer func() { stop(); <-eventDone }()
+	notificationDone := make(chan struct{})
+	go func() {
+		defer close(notificationDone)
+		deps.platform.RunNotifications(ctx)
+	}()
+	defer func() { stop(); <-notificationDone }()
 	avatarDone := make(chan struct{})
 	go func() {
 		defer close(avatarDone)

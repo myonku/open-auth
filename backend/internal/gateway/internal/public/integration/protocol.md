@@ -8,6 +8,10 @@
 
 浏览器使用授权码流程和 PKCE S256。登记的回调地址精确匹配，业务后端生成并校验 state、nonce 和 PKCE。ID token 结合客户端受众用来验证登录，访问令牌用于目标应用 API 和首次 Admit。应用不能仅凭应用凭证或 ID token 建立用户业务会话。
 
+## 可选快速登录
+
+启用快登的应用在自身启动入口接收 `open_auth_launch`，在 `/oidc/authorize` 同时提交 `prompt=none` 和与引用绑定的 nonce。授权码的回调、换码和 `Admit` 仍按 v1 执行。平台发起接口、平台 Cookie 和站内消息为控制台能力，业务应用只接收启动引用。 [接入指南](/v1/public/integration/guide.md#从我的应用快速登录)
+
 ## 准入与会话
 
 | 路径 | 业务后端提交 | 结果 |

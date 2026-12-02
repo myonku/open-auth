@@ -10,8 +10,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/access"
 	"open-auth/internal/authenticator/application"
+	"open-auth/internal/authenticator/session"
+	"open-auth/internal/config"
 	"open-auth/internal/engine"
 	"open-auth/internal/gateway/internal/httpx"
 	"open-auth/internal/gateway/webui"
@@ -27,12 +30,13 @@ type Routes struct {
 	cookies        httpx.Cookies
 	pages          *webui.Pages
 	apps           *application.Service
+	sessions       *session.Service
 }
 
-func New(issuer string, e *engine.Service, gate *access.Gate, apps *application.Service, pages *webui.Pages) *Routes {
+func New(issuer string, e *engine.Service, gate *access.Gate, apps *application.Service, sessions *session.Service, pages *webui.Pages) *Routes {
 	u, _ := url.Parse(issuer)
 	return &Routes{Origin: u.Scheme + "://" + u.Host, Prefix: strings.TrimSuffix(u.Path, "/"), issuer: issuer, engine: e, gate: gate, tokens: e, issuance: gate,
-		cookies: httpx.Cookies{Secure: u.Scheme == "https"}, pages: pages, apps: apps}
+		cookies: httpx.Cookies{Secure: u.Scheme == "https"}, pages: pages, apps: apps, sessions: sessions}
 }
 
 func (g *Routes) Register(mux *http.ServeMux, budget time.Duration) {
@@ -83,15 +87,25 @@ func (g Routes) jwks(w http.ResponseWriter, r *http.Request) {
 func (g Routes) authorize(w http.ResponseWriter, r *http.Request) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(r.URL.RawQuery) > 8192 || !httpx.ValidForm(query, "client_id", "redirect_uri", "response_type", "scope", "state",
-		"nonce", "code_challenge", "code_challenge_method", "prompt", "response_mode") ||
+		"nonce", "code_challenge", "code_challenge_method", "prompt", "response_mode", config.LaunchParameter) ||
+		(query.Has(config.LaunchParameter) && query.Get(config.LaunchParameter) == "") ||
 		(query.Has("response_mode") && query.Get("response_mode") != "query") {
 		protocolError(w, engine.ErrInput)
 		return
 	}
+	proof := engine.LaunchProof{Reference: query.Get(config.LaunchParameter)}
+	if proof.Reference != "" {
+		actor, err := g.sessions.Authenticate(r.Context(), g.cookies.Get(r, "management"), "", false)
+		if err != nil && !errors.Is(err, authenticator.ErrSession) {
+			protocolError(w, err)
+			return
+		}
+		proof.ManagementSession = actor.Session
+	}
 	result, err := g.engine.StartAuthorization(r.Context(), engine.AuthorizationRequest{
 		ClientID: query.Get("client_id"), RedirectURI: query.Get("redirect_uri"), ResponseType: query.Get("response_type"),
 		Scope: query.Get("scope"), State: query.Get("state"), Nonce: query.Get("nonce"), CodeChallenge: query.Get("code_challenge"),
-		ChallengeMethod: query.Get("code_challenge_method"), Prompt: query.Get("prompt"),
+		ChallengeMethod: query.Get("code_challenge_method"), Prompt: query.Get("prompt"), Launch: proof,
 	}, g.cookies.Get(r, "sso"))
 	if err != nil {
 		protocolError(w, err)

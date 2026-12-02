@@ -1,6 +1,6 @@
 # OpenAuth 数据库基线
 
-MySQL 基线版本 6。DDL 使用 MySQL 8.4 / InnoDB，按 [baseline.txt](mysql/baseline.txt) 在空库运行。最后一步写入 schema_baseline 标记。MySQL DDL 可隐式提交，初始化失败后先检查已写入的结构。已使用的数据库通过单独审阅的增量迁移更新。后续设计快照按[数据库归档约定](archive/README.md)维护。
+MySQL 基线版本 8。DDL 使用 MySQL 8.4 / InnoDB，按 [baseline.txt](mysql/baseline.txt) 在空库运行。最后一步写入 schema_baseline 标记。MySQL DDL 可隐式提交，初始化失败后先检查已写入的结构。已使用的数据库通过单独审阅的增量迁移更新。后续设计快照按[数据库归档约定](archive/README.md)维护。
 
 | 文件 | 设计归属 | 表 |
 | --- | --- | --- |
@@ -20,6 +20,8 @@ MySQL 基线版本 6。DDL 使用 MySQL 8.4 / InnoDB，按 [baseline.txt](mysql/
 | [014](mysql/014_application_delivery.sql) | A M3 登记版本、准入幂等、对账状态和审计检索 | 扩展 `app_registration`、`reconcile_batch`、`admission`，增加索引 |
 | [015](mysql/015_acceptance_recovery.sql) | A 头像归属、事件恢复和计划注销回执 | `avatar_storage_owner`、`outbox_event`、`delivery_progress`、`operation_receipt`、`admission` |
 | [016](mysql/016_cross_base_accounts.sql) | A 账号类型与归属约束 | `account.kind`，跨基地账号的 `home_base_id` 为空 |
+| [017](mysql/017_platform_messages.sql) | A 站内审批通知 | `platform_notification_event`、`platform_message` |
+| [018](mysql/018_application_launch.sql) | A 启动地址、E 快登绑定与核销 | `app_registration.launch_uri`、`oidc_launch_context` |
 | [MongoDB 001](mongo/001_avatar.js) | A 头像对象 | `avatar_blob` |
 | [MongoDB 002](mongo/002_avatar_storage_owner.js) | A 双库配对与清理范围 | `avatar_storage_owner`、`avatar_blob.dataset_id` |
 
@@ -39,7 +41,16 @@ MongoDB 保存头像二进制。MySQL 的 avatar 表记录当前 blob_id 和版�
 2. 对版本 3 执行 [014 应用交付迁移](mysql/014_application_delivery.sql)。旧登记的管理版本从 `1` 开始，既有凭证、头像引用、审计、待发事件、准入引用及水位保留。
 3. 对版本 4 执行 [015 验收恢复迁移](mysql/015_acceptance_recovery.sql)，核对版本为 5。旧确认水位作为续传依据保留，仍可证明的快照确认和普通交付各自迁入，普通确认从升级后开始单独记录。迁移为已注销登记补齐有成功终态审计的计划注销回执。旧待发事件的主体可见性由同登记同代次、早于事件序号的准入证明判定。若已发现升级前物化的错误空水位，用受影响登记的对账结果同步权威撤销界限。
 4. 对版本 5 执行 [016 跨基地账号迁移](mysql/016_cross_base_accounts.sql)，核对版本为 6。既有账号通过数据库默认值标记为 `standard`，包括唯一系统管理员。登录名、主体、密码和组织关系沿用既有记录。
-5. 依 [MongoDB 初始化](mongo/README.md) 配对头像存储，再启动后端。生产者和消费者的 HTTP v1 兼容行为见 [接入协议](../backend/internal/gateway/internal/public/integration/protocol.md)。如 DDL 中断，按实际完成的表、索引、回执和水位前向补齐。旧版后端要求原基线，回滚须按受控恢复流程核对已确认快照和撤销，避免恢复旧会话。
+5. 对版本 6 执行 [017 站内消息迁移](mysql/017_platform_messages.sql)，核对版本为 7。现有申请仍可查询待办。通知从升级后的业务变化开始生成。
+6. 对版本 7 执行 [018 应用启动迁移](mysql/018_application_launch.sql)，核对版本为 8。既有登记的启动地址初始为空，原回调地址及登记版本保留。
+7. 依 [MongoDB 初始化](mongo/README.md) 核对头像存储配对，再启动后端。应用 HTTP v1 契约见 [接入协议](../backend/internal/gateway/internal/public/integration/protocol.md)。DDL 中断时按实际完成的表、列、索引和版本前向补齐。
+
+### P-05 配套发布与回退
+
+1. 停止旧进程并保留基线 6 的备份、头像配对、部署秘密、旧网关和完整静态目录。逻辑导出可使用 `mysqldump --single-transaction --hex-blob --no-tablespaces DB_NAME`，保留二进制 ID、摘要和公钥材料的原字节。核对备份可以导入隔离库。
+2. 执行 017、018。确认基线 8 及已存在账号、组织、应用、审批和水位。部署配套构建并验证就绪、登录返回、新查询接口及浏览器操作。
+3. 若需回退，关闭新进程与快登入口。在另一个隔离库导入基线 6 的备份，核对配对存储和部署秘密，启动原版配套构建。确认就绪、管理员主体、登录回跳和原书签。旧网关校验基线 6，单独切换二进制无法完成回退。
+4. 已开放写入时按恢复规程核对备份后的账号代次、冻结、注销、凭证变更和交付状态。确认恢复代次和应用重连条件后再切流。 [发布与恢复](../.docs/S-08-工程布局与部署单元.md#5-发布观测与恢复)
 
 版本 1 或缺少基线标记的库需要按实际结构审阅迁移。业务应用将 [共享 Inbox 的 DDL](../backend/appinbox/schema.sql) 安装在自身数据库。
 

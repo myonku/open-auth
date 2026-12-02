@@ -30,6 +30,7 @@ export default {
   org_use: '组织使用权',
   member_use: '个人使用权',
   paused: '已暂停',
+  provisioning: '开通中',
   closed: '已注销',
   approve: '批准',
   reject: '拒绝',

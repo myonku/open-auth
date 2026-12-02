@@ -15,16 +15,17 @@ import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { Resource } from './Feedback';
 import Section from './Section';
 
-export default function OrganizationChildren({ parent, href, action }: {
+export default function OrganizationChildren({ parent, href, action, system = false }: {
   parent: string;
   href: (id: string) => string;
   action?: ReactNode;
+  system?: boolean;
 }) {
   const { t } = useTranslation(['management', 'common']);
   const label = useDomainLabel();
   const [cursors, setCursors] = useState(['']);
   const params = new URLSearchParams({ parent_id: parent, cursor: cursors.at(-1) ?? '' });
-  const query = useResource<DirectoryPage>('/management/directory/children?' + params);
+  const query = useResource<DirectoryPage>('/management/' + (system ? 'system-organizations' : 'directory') + '/children?' + params);
 
   return (
     <Section title={t('workspace.directChildren')} action={action}>

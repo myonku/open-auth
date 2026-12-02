@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Divider from '@mui/material/Divider';
+import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
+import { BRAND_ICON, BRAND_NAME } from '../config/brand';
 import { useSessionState } from '../router/session';
 import AccountMenu from './AccountMenu';
 import AppHeader from './AppHeader';
@@ -24,9 +26,13 @@ export default function AuthLayout({ title, signUp, showAccountMenu = true, chil
       <Box component="main" sx={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         <AuthContainer>
           <Card variant="outlined">
-            <Typography component="h1" variant="h4" sx={{ width: '100%', fontSize: 'clamp(2rem, 10vw, 2.15rem)' }}>
-              {title}
-            </Typography>
+            <Stack spacing={1}>
+              <Stack direction="row" spacing={0.75} sx={{ alignItems: 'center' }}>
+                <Box component="img" src={BRAND_ICON} alt="" width={20} height={20} />
+                <Typography component="span" variant="body1" sx={{ color: 'primary.main', fontWeight: 700 }}>{BRAND_NAME}</Typography>
+              </Stack>
+              <Typography component="h1" variant="h4" sx={{ fontSize: 'clamp(2rem, 10vw, 2.15rem)' }}>{title}</Typography>
+            </Stack>
             {children}
             {footer && (
               <>

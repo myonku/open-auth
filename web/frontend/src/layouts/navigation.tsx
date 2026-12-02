@@ -86,15 +86,14 @@ export function dashboardNavigation(me: Me | undefined, actingOrgId: string | un
     const root = actingOrgId && orgPath(actingOrgId);
     navigation.push({
       id: 'organization',
-      items: [item('/orgs', <AccountTreeRounded />), ...(root ? [
+      items: root ? [
         { path: root, titleKey: pageKeys.orgOverview, icon: <HomeRounded /> },
         { path: root + '/members', titleKey: pageKeys.members, icon: <GroupOutlined /> },
         { path: root + '/duties', titleKey: pageKeys.duties, icon: <BadgeOutlined /> },
         { path: root + '/approvals', titleKey: pageKeys['/system/approvals'], icon: <FactCheckRounded /> },
         { path: root + '/grants', titleKey: pageKeys.grants, icon: <AppsRounded /> },
         { path: root + '/audit', titleKey: pageKeys['/system/audit'], icon: <ReceiptLongOutlined /> },
-      ] : []),
-    ],
+      ] : [item('/orgs', <AccountTreeRounded />)],
     });
   }
   if (me.system_admin) {

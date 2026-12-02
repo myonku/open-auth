@@ -1,11 +1,15 @@
+import { useEffect, useRef, useState } from 'react';
 import AppsRounded from '@mui/icons-material/AppsRounded';
+import LaunchRounded from '@mui/icons-material/LaunchRounded';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
+import { write } from '../../api/client';
 import type { PersonalApplication } from '../../api/management';
-import { Resource } from '../../components/common/Feedback';
+import { Failure, Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
@@ -32,9 +36,48 @@ export default function PersonalApplications() {
               {app.base_duty && <Typography variant="body2">{t('management:workspace.baseDutyRule')}</Typography>}
               {app.sources.map((source) => <Typography key={source.id} variant="body2">{source.organization} · {label(source.kind)}</Typography>)}
             </Stack>
+            {app.quick_login && <LaunchButton id={app.id} />}
           </Section>)}
         </Box>
       ) : <Alert severity="info">{t('management:workspace.applicationEmpty')}</Alert>}</Resource>
     </PageContainer>
   );
+}
+
+function LaunchButton({ id }: { id: string }) {
+  const { t } = useTranslation(['management', 'common']);
+  const active = useRef<AbortController | null>(null);
+  const [error, setError] = useState<unknown>();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => { if (event.persisted) setBusy(false); };
+    window.addEventListener('pageshow', restore);
+    return () => {
+      window.removeEventListener('pageshow', restore);
+      active.current?.abort();
+    };
+  }, []);
+
+  async function launch() {
+    if (active.current) return;
+    const request = new AbortController();
+    active.current = request;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const response = await write<{ launch_url: string }>('POST', '/management/me/applications/' + id + '/launch', {}, crypto.randomUUID(), request.signal);
+      if (!request.signal.aborted) window.location.assign(response.launch_url);
+    } catch (failure) {
+      if (!request.signal.aborted) { setError(failure); setBusy(false); }
+    } finally {
+      active.current = null;
+    }
+  }
+
+  return <Stack sx={{ alignItems: 'flex-start' }} spacing={1}>
+    {error !== undefined && <Failure error={error} />}
+    <Button variant="contained" endIcon={<LaunchRounded />} disabled={busy} onClick={() => void launch()}>
+      {t(busy ? 'common:feedback.processing' : 'applications.quickLogin')}
+    </Button>
+  </Stack>;
 }

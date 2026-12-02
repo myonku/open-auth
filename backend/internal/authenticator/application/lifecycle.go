@@ -3,6 +3,8 @@ package application
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"strconv"
 	"strings"
@@ -14,20 +16,22 @@ import (
 	"open-auth/internal/authenticator/delivery"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
+	"open-auth/internal/config"
 	"open-auth/internal/config/secret"
 	"open-auth/internal/dbx"
 	"open-auth/internal/engine"
 )
 
 type LifecycleInput struct {
-	Version     uint64     `json:"expected_version,string"`
-	Reason      string     `json:"reason"`
-	Action      string     `json:"action"`
-	Name        *string    `json:"name"`
-	Redirect    *string    `json:"redirect_uri"`
-	TTL         *uint32    `json:"ttl_seconds"`
-	SyncDisplay *bool      `json:"sync_display_name"`
-	CloseAt     *time.Time `json:"close_at"`
+	Version     uint64         `json:"expected_version,string"`
+	Reason      string         `json:"reason"`
+	Action      string         `json:"action"`
+	Name        *string        `json:"name"`
+	Redirect    *string        `json:"redirect_uri"`
+	LaunchURI   jsontext.Value `json:"launch_uri,omitempty"`
+	TTL         *uint32        `json:"ttl_seconds"`
+	SyncDisplay *bool          `json:"sync_display_name"`
+	CloseAt     *time.Time     `json:"close_at"`
 }
 
 func (p *Service) ChangeRegistration(ctx context.Context, a session.Actor, id uuid.UUID, key string, in LifecycleInput) (operation.Result, error) {
@@ -43,7 +47,7 @@ func (p *Service) ChangeRegistration(ctx context.Context, a session.Actor, id uu
 		at := in.CloseAt.UTC().Truncate(time.Microsecond)
 		in.CloseAt = &at
 	}
-	settings := in.Name != nil || in.Redirect != nil || in.TTL != nil || in.SyncDisplay != nil
+	settings := in.Name != nil || in.Redirect != nil || len(in.LaunchURI) > 0 || in.TTL != nil || in.SyncDisplay != nil
 	if in.Version == 0 || !operation.ValidReason(in.Reason) || (in.CloseAt != nil) != (in.Action == "schedule_close") ||
 		settings != (in.Action == "configure") {
 		return operation.Result{}, engine.ErrInput
@@ -86,6 +90,12 @@ func (p *Service) applyChange(ctx context.Context, tx *sql.Tx, r registration, i
 		if in.Name != nil && (*in.Name == "" || utf8.RuneCountInString(*in.Name) > 160) || in.TTL != nil && *in.TTL == 0 {
 			return engine.ErrInput
 		}
+		var launch *string
+		if len(in.LaunchURI) > 0 {
+			if json.Unmarshal(in.LaunchURI, &launch) != nil || (launch != nil && config.LaunchURL(*launch, p.allowLoopback) == nil) {
+				return engine.ErrInput
+			}
+		}
 		if in.Redirect != nil {
 			if err := p.engine.ConfigureApplicationClient(ctx, tx, r.id, false, in.Redirect); err != nil {
 				return err
@@ -93,8 +103,9 @@ func (p *Service) applyChange(ctx context.Context, tx *sql.Tx, r registration, i
 		}
 		publish = false
 		_, err = tx.ExecContext(ctx, `UPDATE app_registration SET branding_version=branding_version+IF(name<>COALESCE(?,name),1,0),
-			name=COALESCE(?,name),ttl_seconds=COALESCE(?,ttl_seconds),sync_display_name=COALESCE(?,sync_display_name),version=version+1
-			WHERE id=?`, in.Name, in.Name, in.TTL, in.SyncDisplay, r.id[:])
+			name=COALESCE(?,name),ttl_seconds=COALESCE(?,ttl_seconds),sync_display_name=COALESCE(?,sync_display_name),
+			launch_uri=IF(?,?,launch_uri),version=version+1
+			WHERE id=?`, in.Name, in.Name, in.TTL, in.SyncDisplay, len(in.LaunchURI) > 0, launch, r.id[:])
 	case "pause", "resume":
 		active := in.Action == "resume"
 		if active && r.state != "paused" || !active && r.state != "active" {

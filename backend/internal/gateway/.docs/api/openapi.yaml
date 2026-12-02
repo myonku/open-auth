@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: OpenAuth
-  version: 0.4.0
+  version: 0.5.0
   description: 平台接口、OpenID Connect 和应用准入。登录回调路径以部署配置为准。
 paths:
   /.well-known/openid-configuration:
@@ -40,6 +40,10 @@ paths:
         - { name: code_challenge, in: query, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
         - { name: code_challenge_method, in: query, required: true, schema: { const: S256 } }
         - { name: prompt, in: query, schema: { enum: [login, none] } }
+        - name: open_auth_launch
+          in: query
+          description: 已登记的应用启动上下文。要求 prompt=none 及 oa_launch 绑定 nonce，并核验平台与中央会话。
+          schema: { $ref: '#/components/schemas/OpaqueRef' }
         - { name: response_mode, in: query, schema: { const: query } }
       responses:
         '200': { description: 登录页面和限时交互 Cookie }
@@ -335,12 +339,24 @@ paths:
   /v1/management/me/applications:
     get:
       summary: 读取本人应用资格和登记可用性
-      description: 依据当前基地的身份规则及有效组织或个人使用来源返回资格。登记启停、凭证截止、计划注销和客户端状态决定 available。两项状态分别返回。
+      description: 依据当前基地的身份规则及有效组织或个人使用来源返回资格。登记、凭证、计划注销和客户端状态决定 available。有可用启动配置时 quick_login 为 true。
       security: [{ PlatformCookie: [] }]
       responses:
         '200':
           description: 具有使用资格的登记及理由
           content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/PersonalApplication' } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/me/applications/{id}/launch:
+    post:
+      summary: 签发应用快速登录启动引用
+      description: 在平台会话中在线核验资格并返回登记保存的启动地址及两分钟的一次性引用。请求只能指定登记 ID。
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false } } } }
+      responses:
+        '200':
+          description: 可直接发起浏览器导航的启动 URL
+          content: { application/json: { schema: { type: object, required: [launch_url], properties: { launch_url: { type: string, format: uri } } } } }
         default: { $ref: '#/components/responses/BusinessError' }
   /v1/management/me/organizations/{id}/members:
     get:
@@ -356,6 +372,127 @@ paths:
         '401': {"$ref": "#/components/responses/BusinessError"}
         '403': {"$ref": "#/components/responses/BusinessError"}
         '503': {"$ref": "#/components/responses/BusinessError"}
+  /v1/management/system-organizations/children:
+    get:
+      summary: 系统组织树的分支分页
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: parent_id, in: query, schema: { type: string, format: uuid } }
+        - { name: include_archived, in: query, schema: { type: string, const: 'true' } }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200':
+          description: 独立于个人目录的系统管理分支，默认含启用及草稿组织
+          content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryPage' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/system-organizations/search:
+    get:
+      summary: 在整个管理树中检索组织
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: q, in: query, description: 名称或完整组织 ID, schema: { type: string, maxLength: 160 } }
+        - { name: kind, in: query, schema: { enum: [base, department, subdepartment, group] } }
+        - { name: state, in: query, schema: { enum: [active, draft, archived] } }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200':
+          description: 一页匹配的节点，按 ID 继续读取
+          content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryPage' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/system-organizations/{id}/path:
+    get:
+      summary: 系统管理员读取给定节点的祖先路径
+      security: [{ PlatformCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+      responses:
+        '200':
+          description: 从基地到目标的有序路径，覆盖归档节点
+          content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DirectoryNode' } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/accounts/activations:
+    get:
+      summary: 分页读取当前管理员有权签发的待激活账号
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ActingOrg' }
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/ActivationState' } }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200':
+          description: 账号及当前交付进度
+          content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/PendingActivation' } }, next_cursor: { type: string } } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/requests/page:
+    get:
+      summary: 分页读取当前管理范围的审批侧
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ActingOrg' }
+        - { name: kind, in: query, schema: { enum: [register, join, transfer, assign_child, leave, resign, bootstrap] } }
+        - { name: state, in: query, schema: { enum: [pending, approved, rejected, withdrawn, expired, invalid] } }
+        - { name: actionable, in: query, schema: { type: string, const: 'true' } }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200':
+          description: 申请 ID 和审批侧稳定排序后的当前页
+          content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/ApprovalView' } }, next_cursor: { type: string } } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/registrations/page:
+    get:
+      summary: 分页读取系统应用登记
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: base_id, in: query, schema: { type: string, format: uuid } }
+        - { name: state, in: query, schema: { enum: [provisioning, active, paused, closed] } }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200':
+          description: 筛选后的应用登记
+          content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/ApplicationView' } }, next_cursor: { type: string } } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/messages:
+    get:
+      summary: 分页列出本人有权查看的消息
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { name: unread, in: query, schema: { type: string, const: 'true' } }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200':
+          description: 按发生时间倒序的一页可见消息
+          content: { application/json: { schema: { type: object, required: [data], properties: { data: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/PlatformMessage' } }, next_cursor: { type: string } } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/messages/unread:
+    get:
+      summary: 统计与消息列表可见规则一致的未读消息
+      security: [{ PlatformCookie: [] }]
+      responses:
+        '200':
+          description: 当前可见未读数
+          content: { application/json: { schema: { type: object, required: [unread], properties: { unread: { type: integer, minimum: 0 } } } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/messages/{id}:
+    get:
+      summary: 读取本人一条当前可见的消息
+      security: [{ PlatformCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+      responses:
+        '200':
+          description: 消息的对象引用、展示字段与已读状态
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformMessage' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/messages/{id}/read:
+    post:
+      summary: 将本人可见消息标记为已读
+      description: 重复调用保留首次 read_at。失权或非收件人返回 404。
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false } } } }
+      responses:
+        '200':
+          description: 含首次 read_at 的消息
+          content: { application/json: { schema: { $ref: '#/components/schemas/PlatformMessage' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
   /v1/management/organizations:
     get:
       summary: "列出当前范围内的组织概要"
@@ -397,6 +534,9 @@ paths:
         - {"name": "acting_org_id", "in": "query", "schema": {"type": "string", "format": "uuid"}}
         - {"name": "cursor", "in": "query", "schema": {"type": "string"}}
         - { $ref: '#/components/parameters/MemberQuery' }
+        - { $ref: '#/components/parameters/MemberState' }
+        - { $ref: '#/components/parameters/MemberFrozen' }
+        - { $ref: '#/components/parameters/MemberKind' }
     post:
       summary: "创建待激活账号"
       description: "kind 默认为 standard。仅系统管理员可创建 cross_base 账号，acting_org_id 应缺省或为全零，email 应缺省或为空。"
@@ -417,7 +557,13 @@ paths:
     get:
       summary: 分页导出当前检索范围的成员摘要
       security: [{ PlatformCookie: [] }]
-      parameters: [{ $ref: '#/components/parameters/ActingOrg' }, { $ref: '#/components/parameters/MemberQuery' }, { $ref: '#/components/parameters/PageCursor' }]
+      parameters:
+        - { $ref: '#/components/parameters/ActingOrg' }
+        - { $ref: '#/components/parameters/MemberQuery' }
+        - { $ref: '#/components/parameters/MemberState' }
+        - { $ref: '#/components/parameters/MemberFrozen' }
+        - { $ref: '#/components/parameters/MemberKind' }
+        - { $ref: '#/components/parameters/PageCursor' }
       responses:
         '200':
           description: UTF-8 CSV，首页含列名；使用 X-Next-Cursor 继续
@@ -507,7 +653,7 @@ paths:
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
       parameters:
         - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
-      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["base_id", "app_key", "name", "client_id", "audience", "redirect_uri", "ttl_seconds", "reason"], "properties": {"base_id": {"type": "string", "format": "uuid"}, "app_key": {"type": "string"}, "name": {"type": "string"}, "client_id": {"type": "string"}, "audience": {"type": "string"}, "redirect_uri": {"type": "string", "format": "uri"}, "ttl_seconds": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["base_id", "app_key", "name", "client_id", "audience", "redirect_uri", "ttl_seconds", "reason"], "properties": {"base_id": {"type": "string", "format": "uuid"}, "app_key": {"type": "string"}, "name": {"type": "string"}, "client_id": {"type": "string"}, "audience": {"type": "string"}, "redirect_uri": {"type": "string", "format": "uri"}, "launch_uri": {"$ref": "#/components/schemas/LaunchURI"}, "ttl_seconds": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
       responses:
         '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -686,7 +832,7 @@ paths:
       parameters:
         - {"name": "id", "in": "path", "schema": {"type": "string", "format": "uuid"}, "required": true}
         - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
-      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["purpose", "channel", "identity_verified", "current_password", "reason"], "properties": {"purpose": {"enum": ["activate", "reset", "change"]}, "channel": {"enum": ["email", "in_person"]}, "identity_verified": {"const": true}, "current_password": {"type": "string", "format": "password"}, "email": {"type": "string", "format": "email"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["purpose", "channel", "identity_verified", "current_password", "reason"], "properties": {"purpose": {"enum": ["activate", "reset", "change"]}, "channel": {"enum": ["email", "in_person"]}, "identity_verified": {"const": true}, "current_password": {"type": "string", "format": "password"}, "expected_version": {"$ref": "#/components/schemas/Sequence"}, "email": {"type": "string", "format": "email"}, "acting_org_id": {"type": "string", "format": "uuid"}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
       responses:
         '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -1232,11 +1378,49 @@ components:
     AuditAction: { name: action, in: query, schema: { type: string, maxLength: 96 } }
     AuditOutcome: { name: outcome, in: query, schema: { enum: [success, denied, error] } }
     MemberQuery: { name: q, in: query, schema: { type: string, maxLength: 160 } }
+    MemberState: { name: state, in: query, schema: { enum: [pending, active, disabled] } }
+    MemberFrozen: { name: frozen, in: query, schema: { type: string, enum: ['true', 'false'] } }
+    MemberKind: { name: kind, in: query, description: 仅全局系统账号列表与导出支持, schema: { $ref: '#/components/schemas/AccountKind' } }
     PageCursor: { name: cursor, in: query, schema: { type: string } }
     PageLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
   schemas:
     Sequence: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
     OpaqueRef: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
+    LaunchURI:
+      type: [string, 'null']
+      format: uri
+      maxLength: 2048
+      description: 登记的 HTTPS 启动地址，null 清除。开发和测试接受回环 HTTP。
+    ActivationState: { type: string, enum: [needs_action, mail_pending, awaiting_recipient] }
+    PendingActivation:
+      type: object
+      required: [id, login_name, display_name, state, frozen, version, kind, activation_state]
+      properties:
+        id: { type: string, format: uuid }
+        login_name: { type: string }
+        display_name: { type: string }
+        state: { const: pending }
+        frozen: { const: false }
+        version: { $ref: '#/components/schemas/Sequence' }
+        kind: { $ref: '#/components/schemas/AccountKind' }
+        activation_state: { $ref: '#/components/schemas/ActivationState' }
+        channel: { enum: [email, in_person] }
+        mail_state: { enum: [pending, sent, cancelled, failed] }
+        action_expires_at: { type: string, format: date-time }
+    PlatformMessage:
+      type: object
+      required: [id, request_id, kind, request_kind, organization, step_org_id, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        request_id: { type: string, format: uuid }
+        kind: { enum: [approval, invitation, result] }
+        request_kind: { enum: [register, join, transfer, assign_child, leave, resign, bootstrap] }
+        organization: { type: string }
+        side: { enum: [source, target, superior, system] }
+        step_org_id: { type: string, format: uuid }
+        result_state: { enum: [pending, approved, rejected, withdrawn, expired, invalid] }
+        created_at: { type: string, format: date-time }
+        read_at: { type: string, format: date-time }
     Branding:
       type: object
       required: [name, has_logo, branding_version]
@@ -1338,6 +1522,7 @@ components:
         reason: { type: string, minLength: 1, maxLength: 1000 }
         name: { type: string, minLength: 1, maxLength: 160 }
         redirect_uri: { type: string, format: uri }
+        launch_uri: { $ref: '#/components/schemas/LaunchURI' }
         ttl_seconds: { type: integer, minimum: 1, maximum: 4294967295 }
         sync_display_name: { type: boolean }
         close_at: { type: string, format: date-time }
@@ -1400,7 +1585,7 @@ components:
                   state: { type: string }
                   attempts: { type: integer, minimum: 0 }
                   last_error_code: { type: string }
-    ManagementProfile: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "system_admin": {"type": "boolean"}, "email": {"type": "string"}, "phone": {"type": "string"}, "base_id": {"type": "string", "format": "uuid"}, "duties": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}, "memberships": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}}}
+    ManagementProfile: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "navigation_scope": {"type": "string", "description": "会话内导航存储命名空间"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "system_admin": {"type": "boolean"}, "email": {"type": "string"}, "phone": {"type": "string"}, "base_id": {"type": "string", "format": "uuid"}, "duties": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}, "memberships": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}}}
     Relation: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}}
     Organization: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "parent_id": {"type": "string", "format": "uuid"}, "kind": {"type": "string"}, "name": {"type": "string"}, "state": {"type": "string"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}
     OrganizationDetail:
@@ -1441,6 +1626,7 @@ components:
           properties:
             base_id: { type: string, format: uuid }
             can_manage: { type: boolean }
+            activation_channel: { enum: [email, in_person] }
     DutySummary:
       type: object
       required: [id, display_name]
@@ -1495,6 +1681,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         base_id: { type: string, format: uuid }
+        base_name: { type: string }
         name: { type: string }
         state: { type: string }
         app_key: { type: string }
@@ -1504,6 +1691,7 @@ components:
         branding_version: { $ref: '#/components/schemas/Sequence' }
         has_logo: { type: boolean }
         redirect_uri: { type: string, format: uri }
+        launch_uri: { type: string, format: uri }
         ttl_seconds: { type: integer, minimum: 1 }
         sync_display_name: { type: boolean }
         credential_version: { $ref: '#/components/schemas/Sequence' }
@@ -1511,12 +1699,13 @@ components:
     SourceView: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "registration_id": {"type": "string", "format": "uuid"}, "upstream_id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "organization": {"type": "string"}, "kind": {"type": "string"}, "active": {"type": "boolean"}, "can_revoke": {"type": "boolean"}, "active_descendants": {"type": "integer", "minimum": 0, "description": "精确定位可撤销来源时的当前有效下游数"}}}
     PersonalApplication:
       type: object
-      required: [id, name, state, available, base_member, base_duty, sources]
+      required: [id, name, state, available, quick_login, base_member, base_duty, sources]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         state: { type: string }
         available: { type: boolean }
+        quick_login: { type: boolean }
         base_member: { type: boolean }
         base_duty: { type: boolean }
         sources:

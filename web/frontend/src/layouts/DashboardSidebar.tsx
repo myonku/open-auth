@@ -128,16 +128,14 @@ export default function DashboardSidebar({
   const getDrawerContent = React.useCallback(
     () => (
       <React.Fragment>
-        <Toolbar />
+        <Toolbar sx={{ flexShrink: 0 }} />
         <Box
           component="nav"
           aria-label={t('primary')}
           sx={[
             {
-              height: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
+              flex: 1,
+              minHeight: 0,
               overflow: 'auto',
               scrollbarGutter: mini ? 'stable' : 'auto',
               overflowX: 'hidden',
@@ -215,7 +213,7 @@ export default function DashboardSidebar({
           boxSizing: 'border-box',
           backgroundImage: 'none',
           ...widthTransitionStyles,
-          overflowX: 'hidden',
+          overflow: 'hidden',
         },
       };
     },

@@ -36,7 +36,7 @@ export default function Legacy({ page }: { page: Page }) {
   if (!search && me.duties.length === 1) return <Navigate to={orgPath(me.duties[0].organization_id) + orgPages[page]} replace />;
   const title = !search ? t('scope.chooseOrganization') : t('scope.unavailable');
   return (
-    <PageContainer title={title}>
+    <PageContainer title={title} onRefresh={search ? query.reload : undefined}>
       {!search ? <Stack spacing={1} sx={{ alignItems: 'flex-start' }}>
         {me.duties.map((duty) => <Button key={duty.id} component={Link} to={orgPath(duty.organization_id) + orgPages[page]}>
           {duty.name}

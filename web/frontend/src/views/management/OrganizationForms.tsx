@@ -3,7 +3,7 @@ import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
-import { EMPTY_ID, type DutySummary, type Member, type Organization, type Result } from '../../api/management';
+import { EMPTY_ID, type DutySummary, type Member, type MemberDetail, type Organization, type Result } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import Field, { PasswordField } from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
@@ -185,22 +185,23 @@ export function AccountStatus({ member, org, ...callbacks }: FormCallbacks & { m
   );
 }
 
-export function IssueCredential({ member, org, purpose, ...callbacks }: FormCallbacks & { member: Member; org: string; purpose: string }) {
+export function IssueCredential({ member, org, purpose, ...callbacks }: FormCallbacks & { member: MemberDetail; org: string; purpose: string }) {
   const { t } = useTranslation('management');
   const changeEmail = purpose === 'change';
   const crossBase = member.kind === 'cross_base';
+  const fixedChannel = purpose === 'activate' ? member.activation_channel : crossBase ? 'in_person' : undefined;
   return (
     <MutationForm {...callbacks} endpoint={'/management/accounts/' + member.id + '/credential-actions'} action={t('organizations.credential.issue')} lookupReceipt
       fields={(data) => ({
-        acting_org_id: org, purpose, channel: changeEmail ? 'email' : crossBase ? 'in_person' : text(data, 'channel'),
+        acting_org_id: org, purpose, channel: changeEmail ? 'email' : fixedChannel ?? text(data, 'channel'),
         reason: text(data, 'reason'), email: text(data, 'email'), current_password: text(data, 'password'),
-        identity_verified: data.has('verified'),
+        identity_verified: data.has('verified'), expected_version: member.version,
       })}>
       <Typography>{t('fields.personReference', { displayName: member.display_name, loginName: member.login_name })}</Typography>
       <Typography variant="body2">{t('workspace.accountImpact')}</Typography>
       {changeEmail && <Field label={t('organizations.credential.newEmail')} name="email" required type="email" />}
-      {crossBase && <Typography>{t('organizations.credential.inPerson')}</Typography>}
-      {!changeEmail && !crossBase && (
+      {fixedChannel && <Typography>{t(fixedChannel === 'email' ? 'organizations.credential.sendEmail' : 'organizations.credential.inPerson')}</Typography>}
+      {!changeEmail && !fixedChannel && (
         <Field label={t('organizations.credential.channel')} name="channel" select required defaultValue="in_person">
           {option('in_person', t('organizations.credential.inPerson'))}{option('email', t('organizations.credential.sendEmail'))}
         </Field>

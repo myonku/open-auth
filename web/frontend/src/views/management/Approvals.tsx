@@ -9,27 +9,28 @@ import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
-import Tab from '@mui/material/Tab';
-import Tabs from '@mui/material/Tabs';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EMPTY_ID, scoped, type Approval, type Result } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
-import ActionDialog from '../../components/common/ActionDialog';
+import CursorControls from '../../components/common/CursorControls';
 import { Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import RecordPage, { RecordActionButtons, RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
 import RecordsGrid, { recordActions, type RecordAction } from '../../components/common/RecordsGrid';
-import ResultDialog from '../../components/common/ResultDialog';
+import OperationResult from '../../components/common/OperationResult';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
 import MutationForm, { text } from '../../components/forms/MutationForm';
-import { NoteField } from '../../components/forms/managementFields';
+import Field from '../../components/forms/Field';
+import { NoteField, option } from '../../components/forms/managementFields';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useResource } from '../../hooks/useResource';
+import { useCursorPage } from '../../hooks/useCursorPage';
 import { useSession } from '../../router/session';
 import { useWorkspace } from '../../router/workspaceContext';
 import { MembershipRequest } from './Account';
+import { ApprovalQueues } from './ActivationQueue';
 
 const empty: Approval[] = [];
 const getRowId = (row: Approval) => row.id + ':' + row.side;
@@ -44,18 +45,23 @@ export default function Approvals() {
   const listPath = workspace.root + (personal ? '/requests' : '/approvals');
   const { requestId, side } = useParams();
   const [params] = useSearchParams();
-  const query = useResource<Approval[]>(scoped('requests', workspace.actingOrgId, {
+  const query = useResource<Approval[]>(personal || requestId ? scoped('requests', workspace.actingOrgId, {
     view: personal ? 'personal' : 'work', ...(requestId && { request_id: requestId }),
-  }));
+  }) : null);
   const notifications = useNotifications();
   const navigate = useNavigate();
-  const [tab, setTab] = useState('pending');
-  const [creating, setCreating] = useState(false);
+  const [kind, setKind] = useState('');
+  const [state, setState] = useState('actionable');
+  const page = useCursorPage<Approval>(!personal && !requestId ? scoped('requests/page', workspace.actingOrgId, {
+    kind, ...(state === 'actionable' ? { actionable: 'true' } : { state }),
+  }) : null);
+  const creating = personal && !me.system_admin && !requestId && params.get('action') === 'create';
   const [result, setResult] = useState<Result>();
   const requests = query.data ?? empty;
-  const rows = personal || tab === 'all' ? requests : requests.filter((row) => row.can_decide);
+  const listQuery = personal ? query : page;
+  const rows = personal ? requests : page.data?.data ?? empty;
   const title = t(personal ? 'navigation:pages.personalRequests' : 'navigation:pages.approvals');
-  const receipt = result && <ResultDialog result={result} onClose={() => setResult(undefined)} />;
+  const receipt = result && !params.has('decision') && <OperationResult result={result} onClose={() => setResult(undefined)} />;
   const personalCrumb = { title: t('navigation:pages.account'), path: '/account' };
 
   function refresh() { query.reload(); reloadSession(); }
@@ -148,14 +154,37 @@ export default function Approvals() {
     );
   }
 
+  if (creating) return (
+    <RecordPage title={t('account.request.title')} parent={{ title, path: listPath }} ancestors={[personalCrumb]}>
+      <Stack sx={{ maxWidth: '40rem' }}>
+        <MembershipRequest onSuccess={(id) => {
+          reloadSession();
+          void navigate(listPath + '/' + id, { replace: true });
+        }} />
+      </Stack>
+    </RecordPage>
+  );
+
   return (
-    <PageContainer title={title} breadcrumbs={[...(personal ? [personalCrumb] : []), { title }]} onRefresh={query.reload}>
+    <PageContainer title={title} breadcrumbs={[...(personal ? [personalCrumb] : []), { title }]} onRefresh={listQuery.reload}>
       <Stack spacing={2}>
-        {!personal && <Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" aria-label={t('approvals.tabsLabel')}>
-          <Tab value="pending" label={t('approvals.tabs.pending')} />
-          <Tab value="all" label={t('approvals.tabs.all')} />
-        </Tabs>}
-        <RecordsGrid rows={rows} getRowId={getRowId} loading={query.loading} error={query.error} onRefresh={query.reload} rowPath={approvalPath}
+        {!personal && <>
+          <ApprovalQueues />
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            <Field label={t('fields.requestType')} select value={kind} onChange={(event) => setKind(event.target.value)}
+              slotProps={{ select: { displayEmpty: true } }}>
+              {option('', t('filters.all'))}
+              {['register', 'join', 'transfer', 'assign_child', 'leave', 'resign', 'bootstrap'].map((value) => option(value, label(value)))}
+            </Field>
+            <Field label={t('fields.state')} select value={state} onChange={(event) => setState(event.target.value)}
+              slotProps={{ select: { displayEmpty: true } }}>
+              {option('actionable', t('approvals.tabs.pending'))}{option('', t('filters.all'))}
+              {['pending', 'approved', 'rejected', 'withdrawn', 'expired', 'invalid'].map((value) => option(value, label(value)))}
+            </Field>
+          </Stack>
+        </>}
+        <RecordsGrid rows={rows} getRowId={getRowId} loading={listQuery.loading} error={listQuery.error} onRefresh={listQuery.reload} rowPath={approvalPath}
+          hideFooter={!personal} paginationModel={personal ? undefined : { page: 0, pageSize: 50 }}
           columns={[
             { field: 'kind', headerName: t('fields.requestType'), minWidth: 120, valueFormatter: label },
             { field: 'organization', headerName: t('fields.targetOrganization'), flex: 1, minWidth: 130 },
@@ -166,17 +195,11 @@ export default function Approvals() {
             ] : []),
             recordActions(t('fields.actions'), actionsFor),
           ]}
-          actions={personal && !me.system_admin && <Button variant="contained" startIcon={<AddRounded />} onClick={() => setCreating(true)}>
+          actions={personal && !me.system_admin && <Button variant="contained" startIcon={<AddRounded />} component={Link} to={recordPath(listPath, { action: 'create' })}>
             {t('account.request.title')}
           </Button>} />
+        {!personal && <CursorControls {...page} />}
       </Stack>
-      {creating && <ActionDialog title={t('account.request.title')} onClose={() => setCreating(false)}>
-        <MembershipRequest onSuccess={(id) => {
-          setCreating(false);
-          reloadSession();
-          void navigate(listPath + '/' + id);
-        }} />
-      </ActionDialog>}
     </PageContainer>
   );
 }

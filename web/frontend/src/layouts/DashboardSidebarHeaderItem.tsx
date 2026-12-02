@@ -23,7 +23,7 @@ export default function DashboardSidebarHeaderItem({
   } = sidebarContext;
 
   return (
-    <ListSubheader
+    <ListSubheader disableSticky
       sx={[
         {
           fontSize: 12,

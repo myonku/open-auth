@@ -8,12 +8,11 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import MenuIcon from '@mui/icons-material/Menu';
 import MenuOpenIcon from '@mui/icons-material/MenuOpen';
-import VerifiedUserRounded from '@mui/icons-material/VerifiedUserRounded';
 import Stack from '@mui/material/Stack';
 import { useTranslation } from 'react-i18next';
 import { Link, useInRouterContext } from 'react-router';
 import LanguageMenu from '../components/common/LanguageMenu';
-import { BRAND_NAME } from '../config/brand';
+import { BRAND_ICON, BRAND_NAME } from '../config/brand';
 import ColorModeIconDropdown from '../theme/ColorModeIconDropdown';
 
 const AppBar = styled(MuiAppBar)(({ theme }) => ({
@@ -24,16 +23,6 @@ const AppBar = styled(MuiAppBar)(({ theme }) => ({
   boxShadow: 'none',
   zIndex: theme.zIndex.drawer + 1,
 }));
-
-const LogoContainer = styled('div')({
-  position: 'relative',
-  height: 40,
-  display: 'flex',
-  alignItems: 'center',
-  '& img': {
-    maxHeight: 40,
-  },
-});
 
 interface AppHeaderProps {
   menu?: { expanded: boolean; onToggle: (expanded: boolean) => void };
@@ -48,7 +37,7 @@ export default function AppHeader({ menu, actions }: AppHeaderProps) {
   const menuLabel = t(menu?.expanded ? 'collapse' : 'expand');
   const brand = (
     <Stack direction="row" sx={{ alignItems: 'center' }}>
-      <LogoContainer><VerifiedUserRounded color="primary" /></LogoContainer>
+      <Box component="img" src={BRAND_ICON} alt="" width={32} height={32} sx={{ display: 'block' }} />
       <Typography
         variant="h6"
         sx={{
@@ -57,6 +46,10 @@ export default function AppHeader({ menu, actions }: AppHeaderProps) {
           ml: 1,
           whiteSpace: 'nowrap',
           lineHeight: 1,
+          ...(menu && {
+            '@media (max-width: 399px)': { fontSize: '1rem', ml: 0.75 },
+            '@media (max-width: 374px)': { display: 'none' },
+          }),
         }}
       >
         {BRAND_NAME}
@@ -72,7 +65,6 @@ export default function AppHeader({ menu, actions }: AppHeaderProps) {
           sx={{
             justifyContent: 'space-between',
             alignItems: 'center',
-            flexWrap: 'wrap',
             width: '100%',
           }}
         >
@@ -89,12 +81,12 @@ export default function AppHeader({ menu, actions }: AppHeaderProps) {
               </Box>
             )}
             {inRouter
-              ? <Link to="/" style={{ textDecoration: 'none' }}>{brand}</Link>
-              : <a href="/" style={{ textDecoration: 'none' }}>{brand}</a>}
+              ? <Link to="/" aria-label={BRAND_NAME} style={{ textDecoration: 'none' }}>{brand}</Link>
+              : <a href="/" aria-label={BRAND_NAME} style={{ textDecoration: 'none' }}>{brand}</a>}
           </Stack>
           <Stack
             direction="row"
-            spacing={1}
+            spacing={{ xs: menu ? 0.25 : 0.5, sm: 1 }}
             sx={{ alignItems: 'center', marginLeft: 'auto' }}
           >
             <LanguageMenu />

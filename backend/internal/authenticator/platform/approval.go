@@ -202,6 +202,14 @@ func (p *Service) RequestMembership(ctx context.Context, a session.Actor, key st
 				return operation.Result{}, err
 			}
 		}
+		for _, s := range steps {
+			if in.Kind == "assign_child" && s.side == "source" {
+				continue
+			}
+			if err := enqueueNotification(ctx, tx, id, 1, "approval", s.side, ""); err != nil {
+				return operation.Result{}, err
+			}
+		}
 		return operation.Result{ID: id, State: "pending"}, operation.Audit(ctx, tx, a.ID, in.Org, subject, uuid.Nil, op, "request_membership", in.Reason)
 	})
 }
@@ -298,6 +306,9 @@ func (p *Service) Decide(ctx context.Context, a session.Actor, id uuid.UUID, key
 			if err != nil {
 				return operation.Result{}, err
 			}
+			if err := enqueueNotification(ctx, tx, r.id, r.version+1, "approval", "system", ""); err != nil {
+				return operation.Result{}, err
+			}
 		default:
 			if selected.decision != "" {
 				return operation.Result{}, authenticator.ErrConflict
@@ -354,6 +365,15 @@ func (p *Service) Decide(ctx context.Context, a session.Actor, id uuid.UUID, key
 				if _, err := tx.ExecContext(ctx, "DELETE FROM email_claim WHERE kind='registration' AND request_id=?", r.id[:]); err != nil {
 					return operation.Result{}, err
 				}
+			}
+		}
+		if r.kind != "register" && (in.Decision != "accept" || terminal != "") {
+			side := ""
+			if in.Decision == "approve" || in.Decision == "reject" {
+				side = in.Side
+			}
+			if err := enqueueNotification(ctx, tx, r.id, r.version+1, "result", side, result.State); err != nil {
+				return operation.Result{}, err
 			}
 		}
 		return result, operation.Audit(ctx, tx, a.ID, in.Org, r.subject, uuid.Nil, op, "decide_request", in.Reason)

@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import type { Application, Delivery, Result } from '../../api/management';
 import { Resource } from '../../components/common/Feedback';
 import { RecordFields } from '../../components/common/RecordPage';
+import OperationResult from '../../components/common/OperationResult';
 import StatusChip from '../../components/common/StatusChip';
 import Field from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
@@ -24,13 +25,14 @@ type Action = 'configure' | 'pause' | 'resume' | 'schedule_close' | 'cancel_clos
 
 const watermarks = ['committed_seq', 'materialized_seq', 'delivered_seq', 'event_acked_seq', 'reconciled_seq'] as const;
 
-export default function ApplicationLifecycle({ application, section, delivery, onReload, onResult }: {
+export default function ApplicationLifecycle({ application, section, delivery, onReload }: {
   application: Application; section: 'settings' | 'lifecycle' | 'delivery';
-  delivery: ReturnType<typeof useResource<Delivery>>; onReload: () => void; onResult: (value: Result) => void;
+  delivery: ReturnType<typeof useResource<Delivery>>; onReload: () => void;
 }) {
   const { t } = useTranslation(['management', 'common']);
   const notifications = useNotifications();
   const [action, setAction] = useState<Action>('pause');
+  const [result, setResult] = useState<Result>();
   const root = '/management/registrations/' + application.id;
   const available: Action[] = [
     application.state === 'paused' ? 'resume' : 'pause',
@@ -40,8 +42,7 @@ export default function ApplicationLifecycle({ application, section, delivery, o
 
   function finish(result: Result) {
     onReload();
-    if (result.operation_id || result.application_credential || result.client_secret || result.secret_unavailable) onResult(result);
-    else notifications.show(t('applications.lifecycle.saved'), { severity: 'success', autoHideDuration: 3000 });
+    setResult(result);
   }
 
   return (
@@ -87,10 +88,10 @@ export default function ApplicationLifecycle({ application, section, delivery, o
       ]} />}
       {section !== 'delivery' && application.state !== 'closed' && delivery.data?.state !== 'closed' && (
         <Section title={t(section === 'settings' ? 'workspace.registrationSettings' : 'applications.lifecycle.operation')}>
-          {section === 'lifecycle' && <Field label={t('applications.lifecycle.choose')} select value={current} onChange={(event) => setAction(event.target.value as Action)}>
+          {section === 'lifecycle' && !result && <Field label={t('applications.lifecycle.choose')} select value={current} onChange={(event) => setAction(event.target.value as Action)}>
             {available.map((item) => option(item, t(`applications.lifecycle.actions.${item}`)))}
           </Field>}
-          <MutationForm key={application.version + current} endpoint={root + '/lifecycle'} action={t(`applications.lifecycle.actions.${current}`)}
+          {!result && <MutationForm key={application.version + current} endpoint={root + '/lifecycle'} action={t(`applications.lifecycle.actions.${current}`)}
             lookupReceipt onConflict={() => {
               onReload();
               notifications.show(t('common:feedback.staleRecord'), { severity: 'warning', autoHideDuration: 4500 });
@@ -100,6 +101,7 @@ export default function ApplicationLifecycle({ application, section, delivery, o
               action: current, expected_version: application.version, reason: text(data, 'reason'),
               ...(current === 'configure' ? {
                 name: text(data, 'name'), ttl_seconds: Number(text(data, 'ttl')), sync_display_name: data.has('names'),
+                launch_uri: text(data, 'launch').trim() || null,
                 ...(application.state === 'paused' ? { redirect_uri: text(data, 'redirect') } : {}),
               } : {}),
               ...(current === 'schedule_close' ? { close_at: new Date(text(data, 'close_at')).toISOString() } : {}),
@@ -112,15 +114,18 @@ export default function ApplicationLifecycle({ application, section, delivery, o
                 <Field label={t('applications.fields.redirectUri')} name="redirect" type="url" required={application.state === 'paused'}
                   disabled={application.state !== 'paused'} defaultValue={application.redirect_uri}
                   helperText={application.state !== 'paused' ? t('applications.lifecycle.pauseToEdit') : undefined} />
+                <Field label={t('applications.fields.launchUri')} name="launch" type="url" defaultValue={application.launch_uri}
+                  helperText={t('applications.fields.launchHint')} slotProps={{ htmlInput: { maxLength: 2048 } }} />
                 <FormControlLabel control={<Checkbox name="names" defaultChecked={application.sync_display_name} />}
                   label={t('applications.lifecycle.syncNames')} />
               </>
             )}
             {current === 'schedule_close' && <Field label={t('applications.lifecycle.closeAt')} type="datetime-local" name="close_at" required />}
             <NoteField />
-          </MutationForm>
+          </MutationForm>}
         </Section>
       )}
+      {result && <OperationResult result={result} onClose={() => setResult(undefined)} />}
     </Stack>
   );
 }

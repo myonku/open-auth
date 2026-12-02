@@ -14,3 +14,5 @@
 014_application_delivery.sql
 015_acceptance_recovery.sql
 016_cross_base_accounts.sql
+017_platform_messages.sql
+018_application_launch.sql

@@ -15,10 +15,9 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { EMPTY_ID, type DirectoryNode, type Organization, type Relation, type RosterPage } from '../../api/management';
+import { EMPTY_ID, type DirectoryNode, type Organization, type Profile, type Relation, type RosterPage } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { Resource } from '../../components/common/Feedback';
-import ActionDialog from '../../components/common/ActionDialog';
 import PageContainer from '../../components/common/PageContainer';
 import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
@@ -31,13 +30,14 @@ import ProfileSection from './ProfileSection';
 
 export default function Account() {
   const { t } = useTranslation(['management', 'common', 'navigation', 'auth']);
-  const { me } = useSession();
-  const title = t('navigation:pages.account');
-  const [roster, setRoster] = useState<Relation>();
+  const { me, reload: reloadSession } = useSession();
+  const title = t('navigation:pages.profile');
+  const profile = useResource<Profile>('/profile');
   const base = useResource<DirectoryNode[]>(me.base_id === EMPTY_ID ? null : '/management/directory/' + me.base_id + '/path');
+  const refresh = () => { profile.reload(); base.reload(); reloadSession(); };
 
   return (
-    <PageContainer title={title} breadcrumbs={[{ title }]}>
+    <PageContainer title={title} breadcrumbs={[{ title: t('navigation:pages.account') }, { title }]} onRefresh={refresh}>
       <Box sx={{ display: 'grid', alignItems: 'start', gap: 2, gridTemplateColumns: {
         xs: 'minmax(0, 1fr)', lg: me.system_admin ? 'minmax(0, 1fr)' : 'minmax(0, 3fr) minmax(0, 2fr)',
       } }}>
@@ -46,7 +46,9 @@ export default function Account() {
             <StatusChip state={me.state} />{me.frozen && <StatusChip state="frozen" />}
           </Stack>}>
             <Typography color="text.secondary">{t('account.loginName', { loginName: me.login_name })}</Typography>
-            <ProfileSection />
+            <Resource query={profile} loadingShape="fields">{(data) => <ProfileSection
+              key={JSON.stringify([data.display_name, data.phone])} profile={data} refreshing={profile.loading} reloadProfile={profile.reload} />}
+            </Resource>
           </Section>
           <Section title={t('account.security')}>
             <Typography sx={{ overflowWrap: 'anywhere' }}>{me.email || t('account.unboundEmail')}</Typography>
@@ -67,7 +69,7 @@ export default function Account() {
               )}
             </Section>
             <Section title={t('workspace.membershipSummary')}>
-              <Relations relations={me.memberships} onRoster={setRoster} />
+              <Relations relations={me.memberships} showRoster />
             </Section>
             <Section title={t('workspace.dutySummary')}>
               <Relations relations={me.duties} />
@@ -78,26 +80,21 @@ export default function Account() {
           </Stack>
         )}
       </Box>
-      {roster && me.memberships.some((relation) => relation.id === roster.id) && (
-        <ActionDialog title={t('account.roster.title', { organization: roster.name })} onClose={() => setRoster(undefined)}>
-          <OrganizationRoster key={roster.organization_id} organization={roster.organization_id} />
-        </ActionDialog>
-      )}
     </PageContainer>
   );
 }
 
-function Relations({ relations, onRoster }: { relations: Relation[]; onRoster?: (relation: Relation) => void }) {
+function Relations({ relations, showRoster }: { relations: Relation[]; showRoster?: boolean }) {
   const { t } = useTranslation('management');
-  if (!relations.length) return <Typography>{t(onRoster ? 'workspace.noMemberships' : 'workspace.noDuties')}</Typography>;
+  if (!relations.length) return <Typography>{t(showRoster ? 'workspace.noMemberships' : 'workspace.noDuties')}</Typography>;
   return (
     <List disablePadding dense>
       {relations.map((relation) => (
         <ListItem key={relation.id} disableGutters divider sx={{ flexWrap: 'wrap', gap: 1 }}>
           <ListItemText primary={relation.name} sx={{ minWidth: 0, overflowWrap: 'anywhere' }} />
           <Button component={Link} to={'/account/organizations/' + relation.organization_id} size="small">{t('workspace.openTree')}</Button>
-          {onRoster && <Button size="small" aria-label={t('account.roster.title', { organization: relation.name })}
-            onClick={() => onRoster(relation)}>{t('account.roster.open')}</Button>}
+          {showRoster && <Button component={Link} size="small" to={'/account/organizations/' + relation.organization_id + '/members'}
+            aria-label={t('account.roster.title', { organization: relation.name })}>{t('account.roster.open')}</Button>}
         </ListItem>
       ))}
     </List>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
@@ -17,19 +17,13 @@ import StatusChip from '../../components/common/StatusChip';
 import Field from '../../components/forms/Field';
 import { option } from '../../components/forms/managementFields';
 import MutationForm from '../../components/forms/MutationForm';
+import { useCursorPage } from '../../hooks/useCursorPage';
 import { useResource } from '../../hooks/useResource';
 import { useCSVDownload } from '../../hooks/useCSVDownload';
+import { useTextFilter } from '../../hooks/useTextFilter';
 import { useWorkspace } from '../../router/workspaceContext';
 
 const empty: AuditEntry[] = [];
-const actionDebounceMs = 350;
-
-interface AuditFilters {
-  from: string;
-  to: string;
-  action: string;
-  outcome: string;
-}
 
 function auditTimestamp(value: string) {
   const date = new Date(value);
@@ -46,38 +40,22 @@ export default function Audit() {
   const listPath = root + '/audit';
   const navigate = useNavigate();
   const [params] = useSearchParams();
-  const [search, setSearch] = useState<AuditFilters & { page?: { organization: string; cursor: string } }>({
-    from: '', to: '', action: '', outcome: '',
-  });
-  const [actionText, setActionText] = useState('');
-  const [composingAction, setComposingAction] = useState(false);
-  const nextAction = actionText.trim();
-  const actionPending = composingAction || nextAction !== search.action;
-  const from = auditTimestamp(search.from);
-  const to = auditTimestamp(search.to);
+  const operation = params.get('operation');
+  const [fromInput, setFrom] = useState('');
+  const [toInput, setTo] = useState('');
+  const [outcome, setOutcome] = useState('');
+  const action = useTextFilter();
+  const from = auditTimestamp(fromInput);
+  const to = auditTimestamp(toInput);
   const filters = {
     ...(from && { from }),
     ...(to && { to }),
-    ...(search.action && { action: search.action }),
-    ...(search.outcome && { outcome: search.outcome }),
+    ...(action.value && { action: action.value }),
+    ...(outcome && { outcome }),
   };
-  const cursor = search.page?.organization === organization ? search.page.cursor : '';
   const csv = useCSVDownload();
-  const query = useResource<{ data: AuditEntry[]; next_cursor?: string }>(
-    scoped('audit', organization, cursor ? { ...filters, cursor } : filters),
-  );
-  const nextCursor = query.data?.next_cursor;
+  const query = useCursorPage<AuditEntry>(scoped('audit', organization, filters));
   const title = t('navigation:pages.audit');
-
-  const setFilter = useCallback((name: keyof AuditFilters, value: string) => {
-    setSearch((current) => current[name] === value ? current : { ...current, [name]: value, page: undefined });
-  }, []);
-
-  useEffect(() => {
-    if (composingAction || nextAction === search.action) return;
-    const timer = window.setTimeout(() => setFilter('action', nextAction), actionDebounceMs);
-    return () => window.clearTimeout(timer);
-  }, [composingAction, nextAction, search.action, setFilter]);
 
   const columns = useMemo<GridColDef<AuditEntry>[]>(() => [
     { field: 'occurred_at', headerName: t('audit.time'), minWidth: 176, valueFormatter: (at: string) => new Date(at).toLocaleString() },
@@ -95,7 +73,6 @@ export default function Audit() {
     }] : [], 'operation'),
   ], [listPath, navigate, t]);
 
-  const operation = params.get('operation');
   if (operation) {
     return <OperationDetail key={operation} id={operation.toLowerCase()} task={params.get('task')} listTitle={title} listPath={listPath} />;
   }
@@ -108,17 +85,13 @@ export default function Audit() {
           gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))', lg: 'repeat(4, minmax(0, 1fr))' },
           alignItems: 'end', gap: 1.5,
         }}>
-          <Field label={t('audit.from')} name="from" type="datetime-local" value={search.from}
-            onChange={(event) => setFilter('from', event.target.value)} />
-          <Field label={t('audit.to')} name="to" type="datetime-local" value={search.to}
-            onChange={(event) => setFilter('to', event.target.value)} />
-          <Field label={t('audit.action')} name="action" value={actionText} onChange={(event) => setActionText(event.target.value)}
-            slotProps={{ htmlInput: {
-              onCompositionStart: () => setComposingAction(true),
-              onCompositionEnd: () => setComposingAction(false),
-            } }} />
-          <Field label={t('audit.outcome')} name="outcome" select value={search.outcome}
-            onChange={(event) => setFilter('outcome', event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
+          <Field label={t('audit.from')} name="from" type="datetime-local" value={fromInput}
+            onChange={(event) => setFrom(event.target.value)} />
+          <Field label={t('audit.to')} name="to" type="datetime-local" value={toInput}
+            onChange={(event) => setTo(event.target.value)} />
+          <Field label={t('audit.action')} name="action" {...action.field} />
+          <Field label={t('audit.outcome')} name="outcome" select value={outcome}
+            onChange={(event) => setOutcome(event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
             {option('', t('audit.anyOutcome'))}
             {(['success', 'denied', 'error'] as const).map((value) => option(value, t(`audit.outcomes.${value}`)))}
           </Field>
@@ -126,13 +99,12 @@ export default function Audit() {
         {csv.error !== undefined && <Failure error={csv.error} />}
         <RecordsGrid rows={query.data?.data ?? empty} columns={columns} loading={query.loading}
           error={query.error} onRefresh={query.reload} rowPath={(row) => row.operation_id ? operationPath(listPath, row.operation_id) : undefined}
-          actions={<Button variant="outlined" disabled={csv.busy || actionPending} onClick={() => void csv.download(
+          actions={<Button variant="outlined" disabled={csv.busy || action.pending} onClick={() => void csv.download(
             (cursor) => scoped('audit/export', organization, { ...filters, cursor, limit: '100' }), 'openauth-audit.csv',
           )}>{t(csv.busy ? 'audit.exporting' : 'audit.exportRecords')}</Button>} />
         <Stack direction="row" spacing={1}>
-          {cursor && <Button onClick={() => setSearch((current) => ({ ...current, page: undefined }))}>{t('audit.first')}</Button>}
-          {nextCursor && <Button disabled={query.loading || actionPending}
-            onClick={() => setSearch((current) => ({ ...current, page: { organization, cursor: nextCursor } }))}>{t('audit.next')}</Button>}
+          {query.first && <Button onClick={query.first}>{t('audit.first')}</Button>}
+          {query.next && <Button disabled={query.loading || action.pending} onClick={query.next}>{t('audit.next')}</Button>}
         </Stack>
       </Stack>
     </PageContainer>

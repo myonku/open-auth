@@ -11,7 +11,9 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
+	"open-auth/internal/authenticator/platform"
 	"open-auth/internal/authenticator/session"
+	"open-auth/internal/dbx"
 	"open-auth/internal/engine"
 	"open-auth/internal/gateway/internal/httpx"
 )
@@ -55,6 +57,16 @@ func (g routes) registerManagement(register registerRoute) {
 	register("GET "+api+"/management/me/applications", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		respond(w, p.Applications.PersonalApplications, r.Context(), a)
 	}))
+	register("POST "+api+"/management/me/applications/{id}/launch", g.protected(true, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
+		id, err := uuid.Parse(r.PathValue("id"))
+		if err != nil || id == uuid.Nil || !httpx.ReadJSON(w, r, &struct{}{}) {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
+		}
+		dbx.RequestAudit(r.Context()).Registration = id
+		target, err := p.Applications.StartLaunch(r.Context(), a, id)
+		reply(w, map[string]string{"launch_url": target}, err, http.StatusOK)
+	}))
 	register("GET "+api+"/management/organizations", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
 		org, err := httpx.QueryID(r, "acting_org_id")
 		if err != nil {
@@ -71,7 +83,14 @@ func (g routes) registerManagement(register registerRoute) {
 			httpx.BusinessError(w, err)
 			return
 		}
-		out, err := p.MemberPage(r.Context(), a, org, r.URL.Query().Get("cursor"), r.URL.Query().Get("q"), false)
+		q := r.URL.Query()
+		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind") {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
+		}
+		out, err := p.MemberPage(r.Context(), a, org, q.Get("cursor"), platform.MemberFilter{
+			Search: q.Get("q"), State: q.Get("state"), Frozen: q.Get("frozen"), Kind: q.Get("kind"),
+		}, false)
 		reply(w, out, err, http.StatusOK)
 	}))
 	register("GET "+api+"/management/accounts/{id}", g.protected(false, func(w http.ResponseWriter, r *http.Request, a session.Actor) {
@@ -101,7 +120,13 @@ func (g routes) registerManagement(register registerRoute) {
 			return
 		}
 		q := r.URL.Query()
-		page, err := p.MemberPage(r.Context(), a, org, q.Get("cursor"), q.Get("q"), true)
+		if !httpx.ValidForm(q, "acting_org_id", "q", "cursor", "state", "frozen", "kind") {
+			httpx.BusinessError(w, engine.ErrInput)
+			return
+		}
+		page, err := p.MemberPage(r.Context(), a, org, q.Get("cursor"), platform.MemberFilter{
+			Search: q.Get("q"), State: q.Get("state"), Frozen: q.Get("frozen"), Kind: q.Get("kind"),
+		}, true)
 		if err != nil {
 			httpx.BusinessError(w, err)
 			return

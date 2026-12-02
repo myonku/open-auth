@@ -9,11 +9,16 @@ import { checkboxClasses } from '@mui/material/Checkbox';
 import { listClasses } from '@mui/material/List';
 import { gridClasses } from '@mui/x-data-grid';
 import { tablePaginationClasses } from '@mui/material/TablePagination';
+import { TEXT_FILTER_DEBOUNCE_MS } from '../../config/filters';
 import { gray } from '../themePrimitives';
 
 /* eslint-disable import/prefer-default-export */
 export const dataGridCustomizations: DataGridComponents<Theme> = {
   MuiDataGrid: {
+    defaultProps: {
+      filterDebounceMs: TEXT_FILTER_DEBOUNCE_MS,
+      columnFilterDebounceMs: TEXT_FILTER_DEBOUNCE_MS,
+    },
     styleOverrides: {
       root: ({ theme }) => ({
         overflow: 'clip',

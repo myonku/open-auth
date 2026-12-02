@@ -30,4 +30,6 @@ func Register(mux *http.ServeMux, settings config.Settings, protocol *oidc.Route
 	g.registerManagement(register)
 	g.registerCredentials(register)
 	g.registerM3(register)
+	g.registerConsoleQueries(register)
+	g.registerMessages(register)
 }

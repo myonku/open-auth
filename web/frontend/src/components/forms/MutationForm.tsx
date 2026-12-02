@@ -91,7 +91,10 @@ export default function MutationForm({
       <div inert={busy || uncertain}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{children}</Box>
       </div>
-      <Button fullWidth variant="contained" type="submit" disabled={busy || (disabled && !uncertain)}>
+      <Button fullWidth variant="contained" type="submit" disabled={busy || (disabled && !uncertain)} sx={{
+        '&.Mui-disabled': { color: 'text.secondary', bgcolor: 'action.disabledBackground',
+          backgroundImage: 'none', boxShadow: 'none', borderColor: 'divider' },
+      }}>
         {busy ? t('feedback.processing') : uncertain ? t(lookupReceipt ? 'feedback.checkReceipt' : 'feedback.retrySubmit') : action}
       </Button>
     </Box>

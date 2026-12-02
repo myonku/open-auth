@@ -20,6 +20,7 @@ import (
 
 type AuthorizationRequest struct {
 	ClientID, RedirectURI, ResponseType, Scope, State, Nonce, CodeChallenge, ChallengeMethod, Prompt string
+	Launch                                                                                           LaunchProof
 }
 
 type AuthorizationResult struct {
@@ -45,7 +46,8 @@ func (s *Service) StartAuthorization(ctx context.Context, raw AuthorizationReque
 	challenge, err := base64.RawURLEncoding.Strict().DecodeString(raw.CodeChallenge)
 	if err != nil || len(challenge) != 32 || raw.ChallengeMethod != "S256" || raw.ResponseType != "code" || raw.Scope != "openid" ||
 		len(raw.State) < 8 || len(raw.State) > 512 || len(raw.Nonce) < 8 || len(raw.Nonce) > 512 ||
-		(raw.Prompt != "" && raw.Prompt != "login" && raw.Prompt != "none") {
+		(raw.Prompt != "" && raw.Prompt != "login" && raw.Prompt != "none") ||
+		(raw.Launch.Reference != "" && raw.Prompt != "none") || !validLaunchNonce(raw.Nonce, raw.Launch.Reference) {
 		return result, ErrInput
 	}
 	c, err := scanClient(s.db.QueryRowContext(ctx, clientQuery, raw.ClientID))
@@ -78,7 +80,7 @@ func (s *Service) StartAuthorization(ctx context.Context, raw AuthorizationReque
 		return result, err
 	}
 	if raw.Prompt != "login" && cookie != "" {
-		result, err = s.finishAuthorization(ctx, secret, cookie, uuid.Nil, "", "")
+		result, err = s.finishAuthorization(ctx, secret, cookie, uuid.Nil, "", "", raw.Launch)
 		if !errors.Is(err, ErrGrant) {
 			return result, err
 		}
@@ -160,7 +162,7 @@ func (s *Service) Login(ctx context.Context, interactionSecret, name, rawPasswor
 		}
 		return result, ErrGrant
 	}
-	return s.finishAuthorization(ctx, interactionSecret, "", id, name, encoded)
+	return s.finishAuthorization(ctx, interactionSecret, "", id, name, encoded, LaunchProof{})
 }
 
 func (s *Service) loginLimit(ctx context.Context, ip, name string) error {
@@ -228,7 +230,7 @@ func (s *Service) findSession(ctx context.Context, tx *sql.Tx, cookie string) (s
 	return sessionState{}, ErrGrant
 }
 
-func (s *Service) finishAuthorization(ctx context.Context, secret, cookie string, account uuid.UUID, loginName, passwordHash string) (AuthorizationResult, error) {
+func (s *Service) finishAuthorization(ctx context.Context, secret, cookie string, account uuid.UUID, loginName, passwordHash string, launch LaunchProof) (AuthorizationResult, error) {
 	var result AuthorizationResult
 	tx, err := dbx.Begin(ctx, s.db)
 	if err != nil {
@@ -281,6 +283,11 @@ func (s *Service) finishAuthorization(ctx context.Context, secret, cookie string
 	}
 	if state.generation != i.generation {
 		return AuthorizationResult{}, ErrGrant
+	}
+	if launch.Reference != "" {
+		if err := s.consumeLaunch(ctx, tx, launch, state, c.registration, now); err != nil {
+			return AuthorizationResult{}, err
+		}
 	}
 	if err := consume(ctx, tx, `UPDATE oidc_authorization_request SET consumed_at=? WHERE id=? AND consumed_at IS NULL`, now, i.id); err != nil {
 		return AuthorizationResult{}, err

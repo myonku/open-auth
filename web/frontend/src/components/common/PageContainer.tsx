@@ -15,6 +15,7 @@ import ArrowBackRounded from '@mui/icons-material/ArrowBackRounded';
 import BadgeOutlined from '@mui/icons-material/BadgeOutlined';
 import NavigateNextRoundedIcon from '@mui/icons-material/NavigateNextRounded';
 import RefreshRounded from '@mui/icons-material/RefreshRounded';
+import SwapHorizRounded from '@mui/icons-material/SwapHorizRounded';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useWorkspace } from '../../router/workspaceContext';
@@ -85,12 +86,9 @@ export function PageSkeleton({ label, scope, children }: {
   );
 }
 
-function reloadPage() {
-  window.location.reload();
-}
-
 export default function PageContainer(props: PageContainerProps) {
-  const { children, breadcrumbs, title, onRefresh = reloadPage, back, sourceLink, scopeTarget } = props;
+  const { children, breadcrumbs, title, onRefresh, back, sourceLink, scopeTarget } = props;
+  const [revision, setRevision] = React.useState(0);
   const { t } = useTranslation(['navigation', 'common']);
   const workspace = useWorkspace();
   const scope = workspace.kind === 'organization' ? { title: t('pages.orgWorkspace'), path: '/orgs' }
@@ -99,6 +97,7 @@ export default function PageContainer(props: PageContainerProps) {
     ? [scope, ...(breadcrumbs ?? [])] : breadcrumbs;
   const backLabel = back?.label ?? t('common:actions.back');
   const refreshLabel = t('common:actions.refresh');
+  const refresh = onRefresh ?? (() => setRevision((value) => value + 1));
 
   return (
     <PageFrame>
@@ -107,14 +106,15 @@ export default function PageContainer(props: PageContainerProps) {
           {trail?.map((breadcrumb, index) => breadcrumb.path ? (
             <MuiLink key={index} component={Link} underline="hover" color="inherit" to={breadcrumb.path}>{breadcrumb.title}</MuiLink>
           ) : (
-            <Typography key={index} sx={{ color: 'text.primary', fontWeight: 600 }}>{breadcrumb.title}</Typography>
+            <Typography key={index} aria-current={index === trail.length - 1 ? 'page' : undefined}
+              sx={index === trail.length - 1 ? { color: 'text.primary', fontWeight: 600 } : undefined}>{breadcrumb.title}</Typography>
           ))}
         </PageHeaderBreadcrumbs>
         {title && <PageContentHeader>
           <Typography component="h1" variant="h4" tabIndex={-1} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{title}</Typography>
           <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
             <Tooltip title={refreshLabel}>
-              <IconButton size="medium" aria-label={refreshLabel} onClick={onRefresh}><RefreshRounded fontSize="small" /></IconButton>
+              <IconButton size="medium" aria-label={refreshLabel} onClick={refresh}><RefreshRounded fontSize="small" /></IconButton>
             </Tooltip>
             {sourceLink && <Button href={sourceLink.href} variant="outlined" sx={{ whiteSpace: 'nowrap' }}>{sourceLink.label}</Button>}
             {back && ('to' in back ? (
@@ -146,12 +146,13 @@ export default function PageContainer(props: PageContainerProps) {
               {t('scope.currentTarget')} · {scopeTarget}
             </Typography>}
             {workspace.kind === 'organization' && (
-              <Button component={Link} to="/orgs" size="small" sx={{ ml: 'auto' }}>{t('scope.switchOrganization')}</Button>
+              <Button component={Link} to="/orgs" variant="outlined" size="small" startIcon={<SwapHorizRounded />}
+                sx={{ ml: 'auto' }}>{t('scope.switchOrganization')}</Button>
             )}
           </Stack>
         )}
       </Stack>
-      <Box sx={{ flex: 1, display: 'flex', flexDirection: 'column' }}>{children}</Box>
+      <Box key={revision} sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>{children}</Box>
     </PageFrame>
   );
 }

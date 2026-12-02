@@ -40,6 +40,7 @@ export default function OrganizationBrowser() {
   const navigate = useNavigate();
   const label = useDomainLabel();
   const [treeLocation, setTreeLocation] = useState<string>();
+  const [revision, setRevision] = useState(0);
   const treeRegion = useRef<HTMLDivElement>(null);
   const members = new Set(me.memberships.map((relation) => relation.organization_id));
   const duties = new Set(me.duties.map((relation) => relation.organization_id));
@@ -53,6 +54,7 @@ export default function OrganizationBrowser() {
   const showDetail = Boolean(id) && treeLocation !== id;
   const rosterOnly = pathname.endsWith('/members');
   const paths = [...(related.data ?? []), ...(ancestry.data ? [ancestry.data] : [])];
+  const refresh = () => { ancestry.reload(); related.reload(); setRevision((value) => value + 1); };
 
   useEffect(() => {
     if (id && treeLocation === id) {
@@ -61,13 +63,14 @@ export default function OrganizationBrowser() {
     }
   }, [id, treeLocation]);
 
-  function openNode(next: string) {
-    setTreeLocation(undefined);
-    void navigate(treePath + '/' + next);
+  function openNode(next: string, keepTree = false) {
+    setTreeLocation(keepTree ? next : undefined);
+    const target = treePath + '/' + next;
+    if (pathname !== target) void navigate(target);
   }
 
   return (
-    <PageContainer title={title} back={id && (desktop || showDetail) ? (desktop
+    <PageContainer title={title} onRefresh={refresh} back={id && (desktop || showDetail) ? (desktop
       ? { to: treePath }
       : { label: t('workspace.treeBack'), onClick: () => setTreeLocation(id) }) : undefined} breadcrumbs={[
       { title: t('navigation:pages.account'), path: '/account' },
@@ -81,9 +84,12 @@ export default function OrganizationBrowser() {
       ) : (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', md: 'minmax(220px, 1fr) minmax(0, 2fr)' }, gap: 2 }}>
           <Box sx={{ display: { xs: showDetail ? 'none' : 'block', md: 'block' }, minWidth: 0 }}>
-            <Section title={t('workspace.tree')}>
+            <Section title={t('workspace.tree')} action={!desktop && row?.has_children && (
+              <Button size="small" variant="outlined" onClick={() => openNode(selected)}>{t('filters.openOrganization')}</Button>
+            )}>
               <Box ref={treeRegion} tabIndex={-1} sx={{ overflow: 'auto', maxHeight: { xs: '62dvh', md: 'min(64dvh, 40rem)' }, pr: 0.25 }}>
-                <OrganizationTree key={me.base_id} selected={selected} paths={paths} onSelect={openNode}
+                <OrganizationTree key={me.base_id + ':' + revision} selected={selected} paths={paths}
+                  onSelect={(next, _, hasChildren) => openNode(next, !desktop && hasChildren)}
                   describe={(node) => (members.has(node.id) || duties.has(node.id)) && (
                     <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.5 }}>
                       {members.has(node.id) && <Typography variant="caption" color="primary.main">{t('account.relations.member')}</Typography>}
@@ -109,9 +115,9 @@ export default function OrganizationBrowser() {
                   </Stack>
                 </Section>}
                 {direct ? <Section title={t('account.roster.title', { organization: node.name })}>
-                  <OrganizationRoster key={selected} organization={selected} />
+                  <OrganizationRoster key={selected + ':' + revision} organization={selected} />
                 </Section> : rosterOnly && <Alert severity="warning">{t('errors:codes.ACCESS_DENIED')}</Alert>}
-                {!rosterOnly && node.has_children && <OrganizationChildren key={selected} parent={selected} href={(id) => treePath + '/' + id} />}
+                {!rosterOnly && node.has_children && <OrganizationChildren key={selected + ':' + revision} parent={selected} href={(id) => treePath + '/' + id} />}
               </>;
             }}</Resource>
           </Stack>

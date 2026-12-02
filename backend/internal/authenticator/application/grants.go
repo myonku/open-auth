@@ -10,31 +10,34 @@ import (
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
+	"open-auth/internal/config"
 	"open-auth/internal/config/secret"
 	"open-auth/internal/dbx"
 	"open-auth/internal/engine"
 )
 
 type Service struct {
-	db         *sql.DB
-	engine     *engine.Service
-	keys       secret.Fingerprints
-	operations *operation.Store
+	db            *sql.DB
+	engine        *engine.Service
+	keys          secret.Fingerprints
+	operations    *operation.Store
+	allowLoopback bool
 }
 
-func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, operations *operation.Store) *Service {
-	return &Service{db: db, engine: e, keys: keys, operations: operations}
+func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, operations *operation.Store, allowLoopback bool) *Service {
+	return &Service{db: db, engine: e, keys: keys, operations: operations, allowLoopback: allowLoopback}
 }
 
 type NewApplication struct {
-	Base     uuid.UUID `json:"base_id"`
-	Key      string    `json:"app_key"`
-	Name     string    `json:"name"`
-	Client   string    `json:"client_id"`
-	Audience string    `json:"audience"`
-	Redirect string    `json:"redirect_uri"`
-	TTL      uint32    `json:"ttl_seconds"`
-	Reason   string    `json:"reason"`
+	Base      uuid.UUID `json:"base_id"`
+	Key       string    `json:"app_key"`
+	Name      string    `json:"name"`
+	Client    string    `json:"client_id"`
+	Audience  string    `json:"audience"`
+	Redirect  string    `json:"redirect_uri"`
+	LaunchURI *string   `json:"launch_uri,omitempty"`
+	TTL       uint32    `json:"ttl_seconds"`
+	Reason    string    `json:"reason"`
 }
 
 func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key string, in NewApplication) (operation.Result, error) {
@@ -43,6 +46,9 @@ func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key 
 		return operation.Result{}, authenticator.ErrForbidden
 	}
 	if in.Key == "" || len([]rune(in.Key)) > 128 || in.Name == "" || len([]rune(in.Name)) > 160 || in.TTL == 0 || !operation.ValidReason(in.Reason) {
+		return operation.Result{}, engine.ErrInput
+	}
+	if in.LaunchURI != nil && config.LaunchURL(*in.LaunchURI, p.allowLoopback) == nil {
 		return operation.Result{}, engine.ErrInput
 	}
 	return p.operations.Run(ctx, a.ID.String(), "register_application", key, in, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
@@ -60,8 +66,8 @@ func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key 
 		appSecret, oidcSecret := secret.Opaque(), secret.Opaque()
 		fp := p.keys.Make("application-credential", appSecret)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO app_registration (id,app_key,name,base_id,state,ttl_seconds,credential_version,credential_digest,
-			fingerprint_version,credential_expires_at) VALUES (?,?,?,?,'active',?,1,?,?,TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(6)))`,
-			id[:], in.Key, in.Name, in.Base[:], in.TTL, fp.Digest[:], fp.Version, in.TTL); err != nil {
+			fingerprint_version,credential_expires_at,launch_uri) VALUES (?,?,?,?,'active',?,1,?,?,TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP(6)),?)`,
+			id[:], in.Key, in.Name, in.Base[:], in.TTL, fp.Digest[:], fp.Version, in.TTL, in.LaunchURI); err != nil {
 			return operation.Result{}, err
 		}
 		if err := p.engine.ProvisionClient(ctx, tx, in.Client, in.Audience, in.Redirect, oidcSecret, id); err != nil {

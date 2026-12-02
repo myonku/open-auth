@@ -2,6 +2,7 @@ package acceptance_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -46,6 +47,15 @@ type consoleBrowserFixture struct {
 	Branch       uuid.UUID       `json:"branch"`
 	Receipt      uuid.UUID       `json:"receipt"`
 	DeptReceipt  uuid.UUID       `json:"departmentReceipt"`
+	SameA        uuid.UUID       `json:"sameA"`
+	SameB        uuid.UUID       `json:"sameB"`
+	Archived     uuid.UUID       `json:"archived"`
+	Candidate    consoleIdentity `json:"candidate"`
+	CandidateID  uuid.UUID       `json:"candidateId"`
+	PilotOrigin  string          `json:"pilotOrigin"`
+	PilotSubject string          `json:"pilotSubject"`
+	PilotID      uuid.UUID       `json:"pilotId"`
+	GroupLead    uuid.UUID       `json:"groupLead"`
 }
 
 func consolePerson(t *testing.T, f m3Fixture, org uuid.UUID, name string) consoleIdentity {
@@ -330,7 +340,25 @@ func TestP04Console(t *testing.T) {
 	}
 
 	if os.Getenv("OPEN_AUTH_P04_BROWSER") == "1" {
-		t.Run("A01–A08 production build in Chromium", func(t *testing.T) {
+		t.Run("P04 and P05 production build in Chromium", func(t *testing.T) {
+			sameA := org(f.admin, dept, f.owner.ID, "group", "P05 同名小组")
+			sameB := org(f.admin, wide, f.owner.ID, "group", "P05 同名小组")
+			archived := uuid.New()
+			sqlExec(t, s.db, "INSERT INTO organization (id,parent_id,kind,name,state) VALUES (?,?,'group','P05 Browser Archived','archived')", archived[:], wide[:])
+			var candidate operation.Result
+			requestJSON(t, f.admin, s.origin, "POST", "/v1/management/accounts", "", map[string]any{
+				"display_name": "P05 Browser Candidate", "reason": "Prepare invitation recipient",
+			}, &candidate, 200)
+			// Begin an independent reauthentication window after bulk fixture setup.
+			adminID := me(f.admin).ID
+			bucket := s.keys.Make("login-name", "issue-credential:"+adminID.String())
+			sqlExec(t, s.db, "DELETE FROM rate_limit_bucket WHERE purpose='login-name' AND fingerprint_version=? AND bucket_digest=?", bucket.Version, bucket.Digest[:])
+			password := setManagedPassword(t, f, newBrowser(t), candidate.ID, "activate")
+			pilot := startP05Pilot(t, f, "p05-browser-pilot", "P05 Browser Pilot", true)
+			var subject string
+			if err := s.db.QueryRow("SELECT subject FROM engine_subject WHERE account_id=?", member.id[:]).Scan(&subject); err != nil {
+				t.Fatal(err)
+			}
 			fixture := consoleBrowserFixture{
 				Origin: s.origin, System: consoleIdentity{Login: "acceptance-admin", Password: f.adminPassword},
 				Manager: consoleIdentity{Login: f.login, Password: f.password}, Member: member, Base: base,
@@ -338,6 +366,9 @@ func TestP04Console(t *testing.T) {
 				Transfer: requestTransfer(relationship(me(member.browser).Memberships, dept), base), Unchanged: groupMembership,
 				Registration: app.ID, Direct: direct.ID, Ended: delegated.ID, Branch: replacement.ID, Receipt: revoke.Operation,
 				DeptReceipt: delegated.Operation,
+				SameA:       sameA, SameB: sameB, Archived: archived, CandidateID: candidate.ID,
+				Candidate: consoleIdentity{Login: candidate.Login, Password: password}, PilotOrigin: pilot.origin, PilotSubject: subject, PilotID: pilot.app.ID,
+				GroupLead: groupLead.id,
 			}
 			runConsoleBrowser(t, s, fixture)
 		})
@@ -371,6 +402,11 @@ func runConsoleBrowser(t *testing.T, s *testServer, fixture consoleBrowserFixtur
 		t.Fatalf("run npm run build before browser acceptance: %v", err)
 	}
 	s.rebuild(t)
+	worker := s.platform
+	ctx, cancel := context.WithCancel(t.Context())
+	workerDone := make(chan struct{})
+	go func() { defer close(workerDone); worker.RunNotifications(ctx) }()
+	defer func() { cancel(); <-workerDone }()
 	input, err := json.Marshal(fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -381,6 +417,9 @@ func runConsoleBrowser(t *testing.T, s *testServer, fixture consoleBrowserFixtur
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("console browser acceptance: %v\n%s", err, output)
+	}
+	if count(t, s.db, "SELECT COUNT(*) FROM admission WHERE registration_id=? AND account_id=?", fixture.PilotID[:], fixture.MemberID[:]) != 1 {
+		t.Fatal("browser did not commit an admission for its launched identity")
 	}
 	t.Log(string(output))
 }

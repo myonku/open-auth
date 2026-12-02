@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
 
 const fixture = JSON.parse(readFileSync(0, 'utf8'));
@@ -57,6 +58,7 @@ async function open(page, path, title) {
 async function signIn(page, identity, path, title) {
   await page.goto(fixture.origin + path);
   await openLink(page, '登录').click();
+  await assertAuthBrand(page);
   await page.locator('input[name="username"]').fill(identity.login);
   const password = page.locator('input[name="password"]');
   await password.fill(identity.password);
@@ -71,7 +73,7 @@ async function select(page, label, name) {
 }
 
 async function closeResult(page) {
-  const result = page.getByRole('dialog', { name: '操作结果' });
+  const result = page.getByRole('region', { name: '操作结果' });
   await result.waitFor();
   await action(result, '关闭').click();
   await result.waitFor({ state: 'hidden' });
@@ -123,10 +125,49 @@ async function assertPageHeader(page, backName) {
   return header;
 }
 
+async function assertLocalRefresh(page, resource) {
+  const sidebar = await page.locator('nav[aria-label="主导航"]').first().elementHandle();
+  const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === resource);
+  await action(page, '刷新').click();
+  assert((await refreshed).ok());
+  assert(await sidebar.evaluate((element) => element.isConnected));
+}
+
+async function assertGap(filter, content) {
+  const [above, below] = await Promise.all([filter.boundingBox(), content.boundingBox()]);
+  assert(below.y - above.y - above.height >= 8);
+}
+
+async function assertAuthBrand(page) {
+  const main = page.getByRole('main');
+  const brand = main.getByText('OpenAuth', { exact: true });
+  const headerBrand = page.getByRole('banner').getByText('OpenAuth', { exact: true });
+  const icon = main.locator('img[src="/assets/favicon_128px.png"]');
+  const title = main.getByRole('heading', { level: 1 });
+  const label = main.locator('label.MuiInputLabel-root:visible').first();
+  await icon.evaluate((image) => image.decode());
+  const [iconBox, brandBox, titleBox] = await Promise.all([icon.boundingBox(), brand.boundingBox(), title.boundingBox()]);
+  assert(Math.abs(iconBox.x - titleBox.x) <= 1);
+  assert(brandBox.x >= iconBox.x + iconBox.width && brandBox.y + brandBox.height <= titleBox.y);
+  const [brandStyle, labelSize, headerColor] = await Promise.all([
+    brand.evaluate((node) => {
+      const { color, fontSize } = getComputedStyle(node);
+      return { color, fontSize };
+    }),
+    label.evaluate((node) => getComputedStyle(node).fontSize),
+    headerBrand.evaluate((node) => getComputedStyle(node).color),
+  ]);
+  assert.equal(brandStyle.fontSize, labelSize);
+  assert.equal(brandStyle.color, headerColor);
+}
+
 async function publicFlow(page) {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, '/onboarding', '应用接入');
   await assertPageHeader(page);
+  const logo = openLink(page.getByRole('banner'), 'OpenAuth').locator('img');
+  assert.equal(await logo.getAttribute('src'), await page.locator('link[rel="icon"]').getAttribute('href'));
+  await logo.evaluate((image) => image.decode());
   for (const [path, title] of [['guide', '接入指南'], ['protocol', '接入协议']]) {
     await open(page, '/onboarding/' + path, title);
     const header = await assertPageHeader(page);
@@ -137,6 +178,11 @@ async function publicFlow(page) {
     assert.equal(refreshBox.height, sourceBox.height);
     await page.getByRole('article').waitFor();
     await assertLayout(page, 390, path === 'guide' ? 'p04-mobile-integration-guide.png' : undefined);
+  }
+  for (const [path, title] of [['/register', '申请注册'], ['/credentials/recovery', '找回密码']]) {
+    await open(page, path, title);
+    await assertAuthBrand(page);
+    await assertLayout(page, 390);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 }
@@ -168,15 +214,18 @@ async function managerFlow(page) {
   await page.waitForURL(fixture.origin + department + '/members');
   await page.getByText('履职组织 · P04 Department Updated', { exact: true }).waitFor();
   await assertPageHeader(page);
-  await action(page, '代建账号').click();
+  await dutyAndSidebarFlow(page);
+  await open(page, department + '/members', '直属成员');
+  await openLink(page, '代建账号').click();
   await page.locator('input[name="name"]').fill('discarded scope draft');
-  await page.keyboard.press('Escape');
   await openLink(page, '更换履职组织').click();
-  await openLink(page, /M3 base/).click();
+  await page.getByRole('tree', { name: '组织树' }).getByText('M3 base', { exact: true }).click();
+  await openLink(page, '进入工作台').click();
   await heading(page, 'M3 base');
   await page.getByRole('region', { name: '直属子组织' }).getByRole('link', { name: /P04 Department Updated/ }).waitFor();
   await openLink(page.getByRole('region', { name: '审批待办' }), '查看全部审批').waitFor();
   const overviewHeader = await assertPageHeader(page);
+  await assertLocalRefresh(page, '/v1/management/organizations/' + fixture.base);
   const rename = action(page, '更名');
   await rename.waitFor();
   assert.equal(await action(overviewHeader, '更名').count(), 0);
@@ -185,7 +234,7 @@ async function managerFlow(page) {
     await organizationSummary.elementHandle()));
   await assertLayout(page, 1440, 'p04-desktop-workspace.png');
   await openLink(page.getByRole('main'), '直属成员').click();
-  await action(page, '代建账号').click();
+  await openLink(page, '代建账号').click();
   assert.equal(await page.locator('input[name="name"]').inputValue(), '');
   await page.locator('input[name="name"]').fill('P04 Browser Staff');
   await page.locator('textarea[name="reason"]').fill('P04 create direct member');
@@ -195,9 +244,10 @@ async function managerFlow(page) {
   assert(staff.id && staff.login_name);
   await closeResult(page);
   const staffPath = base + '/members/' + staff.id;
-  await open(page, staffPath, 'P04 Browser Staff');
-  await page.getByRole('region', { name: '本组织直属关系' }).getByText('直属关系 ID', { exact: true }).waitFor();
-  await action(page.getByRole('region', { name: '账号与凭据' }), '发起激活').click();
+  await open(page, base + '/approvals/accounts', '审批待办');
+  await page.getByRole('gridcell', { name: 'P04 Browser Staff', exact: true }).click();
+  await page.waitForURL(fixture.origin + staffPath + '?action=activate');
+  await page.getByRole('region', { name: '账号与凭据' }).waitFor();
   await page.locator('input[name="verified"]').check();
   await page.locator('input[name="password"]').fill(fixture.manager.password);
   await page.locator('textarea[name="reason"]').fill('P04 verify recipient for activation');
@@ -205,16 +255,40 @@ async function managerFlow(page) {
   await action(page, '生成行动').click();
   const activation = await (await issued).json();
   assert(activation.action_code && activation.operation_id);
-  await page.getByRole('dialog', { name: '操作结果' }).waitFor();
+  await page.getByRole('region', { name: '操作结果' }).waitFor();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: fixture.origin });
+  await action(page, '复制一次性行动码').click();
+  const copied = await page.evaluate(async (code) => (await navigator.clipboard.readText()) === code, activation.action_code);
+  assert(copied, 'One-time action code was copied');
+  await page.evaluate(() => navigator.clipboard.writeText(''));
   await openLink(page, '查看操作回执').click();
   await heading(page, '操作回执');
   await assertPageHeader(page, '返回');
   assert.equal(await page.locator('input[readonly]').count(), 0);
+  await page.goBack();
+  await page.waitForURL(fixture.origin + staffPath + '?action=activate');
+  assert.equal(await page.locator('input[readonly]').count(), 0);
+  await page.goForward();
+  await heading(page, '操作回执');
   const redeemed = await page.request.post(fixture.origin + '/v1/credentials/actions/redeem', {
     data: { action_code: activation.action_code, new_password: crypto.randomUUID() },
     headers: { Origin: fixture.origin, 'Idempotency-Key': crypto.randomUUID() },
   });
   assert.equal(redeemed.status(), 200);
+  await open(page, base + '?action=create', '创建组织');
+  await page.locator('input[name="name"]').fill('P05 Browser Department');
+  await page.locator('input[name="candidate"]').fill(staff.id);
+  await page.locator('textarea[name="reason"]').fill('P05 page operation creates an active child organization');
+  await action(page, '创建组织').click();
+  await closeResult(page);
+  await openLink(page.getByRole('main'), /P05 Browser Department/).waitFor();
+  const setupMember = '/orgs/' + fixture.sameA + '/members';
+  await open(page, setupMember + '?action=add', '添加直属成员');
+  await page.locator('input[name="account"]').fill(staff.id);
+  await page.locator('textarea[name="reason"]').fill('P05 add the fixture member in a second branch');
+  await action(page, '添加直属成员').click();
+  await closeResult(page);
+  await page.getByRole('gridcell', { name: 'P04 Browser Staff', exact: true }).waitFor();
   await open(page, staffPath, 'P04 Browser Staff');
   await action(page, '申请初次下派').click();
   await select(page, '接收组织', 'P04 Department Updated');
@@ -230,7 +304,7 @@ async function managerFlow(page) {
   await closeResult(page);
   await open(page, department + '/members/' + staff.id, 'P04 Browser Staff');
   await open(page, child, 'P04 Department Updated');
-  await action(page, '变更职责').click();
+  await openLink(page, '变更职责').click();
   await page.locator('input[name="candidate"]').fill(staff.id);
   await page.locator('textarea[name="reason"]').fill('P04 appoint an additional department manager');
   await action(page, '提交职责变更').click();
@@ -248,6 +322,12 @@ async function managerFlow(page) {
   });
   assert(centerOffset <= 1, `Duty status is ${centerOffset}px away from the cell center`);
   await assertLayout(page, 1440, 'p04-desktop-duties.png');
+  await openLink(page, '变更职责').click();
+  await page.locator('input[name="candidate"]').fill(fixture.groupLead);
+  await page.locator('textarea[name="reason"]').fill('P05 appoint another administrator on the acting organization page');
+  await action(page, '提交职责变更').click();
+  await closeResult(page);
+  await page.getByRole('gridcell', { name: 'P04 Group Lead', exact: true }).waitFor();
 
   await page.goto(fixture.origin + '/organizations?account=' + fixture.memberId + '&scope=' + fixture.department);
   await page.waitForURL(fixture.origin + department + '/members/' + fixture.memberId);
@@ -257,6 +337,8 @@ async function managerFlow(page) {
   await open(page, '/orgs/' + fixture.group + '/members', '无法访问当前范围');
   assert.equal(await page.getByRole('navigation', { name: '主导航' }).filter({ visible: true }).getByText('系统管理', { exact: true }).count(), 0);
   console.log('A01–A03 desktop scope, deep links, 409, legacy member and draft reset passed');
+
+  await viewMessage(page, /待审批 · 调动 · M3 base/, fixture.transfer, 'approval');
 
   const source = department + '/approvals/' + fixture.transfer + '/source';
   await page.goto(fixture.origin + '/approvals?request=' + fixture.transfer + '&side=source&decision=approve');
@@ -287,13 +369,13 @@ async function managerFlow(page) {
   await page.getByRole('grid').waitFor();
   await action(page, '来源树').click();
   await page.getByRole('tree', { name: '来源树' }).waitFor();
-  await action(page, '授予应用权利').click();
+  await openLink(page, '授予应用权利').click();
   await select(page, '上游来源', /基地分发权/);
   const tree = page.getByRole('tree', { name: '组织树' });
   const branch = tree.getByRole('treeitem').filter({ has: page.getByText('P04 Department Updated', { exact: true }) }).first();
-  await branch.focus();
-  await branch.press('ArrowRight');
+  await tree.getByText('P04 Department Updated', { exact: true }).click();
   await tree.getByText('P04 Other Group', { exact: true }).click();
+  assert.equal(await branch.getAttribute('aria-expanded'), 'true');
   await page.locator('textarea[name="reason"]').fill('P04 select a strict descendant');
   const grantResponse = page.waitForResponse((response) => response.url().endsWith('/management/grants') && response.request().method() === 'POST');
   await action(page, '授予').click();
@@ -312,10 +394,10 @@ async function managerFlow(page) {
   await page.getByText('已终止', { exact: true }).waitFor();
 
   await open(page, department + '/grants/' + fixture.registration, 'M3 p04');
-  await action(page, '授予应用权利').click();
+  await openLink(page, '授予应用权利').click();
   await select(page, '上游来源', /组织分发权/);
   await select(page, '授予权利', '个人使用权');
-  await page.getByRole('dialog').getByLabel(/搜索显示名/).fill('P04 Browser Staff');
+  await page.getByRole('main').getByLabel(/搜索显示名/).fill('P04 Browser Staff');
   await select(page, '直属成员', /P04 Browser Staff/);
   await page.locator('textarea[name="reason"]').fill('P04 select the staff direct membership');
   const personalResponse = page.waitForResponse((response) => response.url().endsWith('/management/grants') && response.request().method() === 'POST');
@@ -360,21 +442,213 @@ async function managerFlow(page) {
   await open(page, base + '/members', '直属成员');
   await page.getByText('履职组织 · M3 base', { exact: true }).waitFor();
   await assertLayout(page, 390, 'p04-mobile-workspace.png');
+  await open(page, '/account/requests?action=create', '发起组织申请');
+  await select(page, '申请类型', '卸任');
+  await select(page, '拟卸任职责', 'P04 Department Updated');
+  await page.locator('textarea[name="reason"]').fill('P05 submit a resignation request inline');
+  await action(page, '提交申请').click();
+  await heading(page, '卸任 · P04 Department Updated');
   console.log('A06 and A07 scoped receipt, automatic audit filter, CSV and 401 recovery passed');
+  return staff.id;
+}
+
+async function dutyAndSidebarFlow(page) {
+  const nav = page.getByRole('navigation', { name: '主导航' }).filter({ visible: true });
+  const banner = page.getByRole('banner');
+  const main = page.getByRole('main');
+  const chooser = openLink(nav, '选择履职组织');
+  await openLink(nav, '资料与安全').click();
+  await heading(page, '资料与安全');
+  await page.evaluate(() => sessionStorage.removeItem('open-auth.acting-organization'));
+  await page.reload();
+  await chooser.click();
+  await heading(page, '选择履职组织');
+  const quick = action(banner, '快速选择履职组织');
+  assert.equal(await action(main, '快速选择履职组织').count(), 0);
+  await quick.press('Enter');
+  const menu = page.getByRole('menu', { name: '快速选择履职组织' });
+  assert.equal(await menu.getByRole('menuitem', { name: 'P05 同名小组', exact: true }).count(), 2);
+  await menu.getByRole('menuitem', { name: 'P04 Department Updated', exact: true }).press('Enter');
+  await page.waitForURL(fixture.origin + department);
+  await heading(page, 'P04 Department Updated');
+  assert.equal(await chooser.count(), 0);
+  await quick.waitFor();
+  await openLink(nav, '资料与安全').click();
+  assert.equal(await openLink(nav, '直属成员').getAttribute('href'), department + '/members');
+  await openLink(page.getByRole('banner'), 'OpenAuth').click();
+  await heading(page, '平台概览');
+  await page.reload();
+  await openLink(nav, '直属成员').waitFor();
+  assert.equal(await openLink(nav, '直属成员').getAttribute('href'), department + '/members');
+  await openLink(nav, '组织概览').click();
+  await openLink(main, '更换履职组织').click();
+  const tree = page.getByRole('tree', { name: '组织树' });
+  await tree.getByText('P05 同名小组', { exact: true }).first().waitFor();
+  for (const name of ['P04 Department Updated', 'P04 Wide Department']) {
+    const branch = tree.getByRole('treeitem').filter({ has: page.getByText(name, { exact: true }) }).last();
+    await branch.getByText('P05 同名小组', { exact: true }).click();
+    await page.getByText('M3 base / ' + name + ' / P05 同名小组', { exact: true }).waitFor();
+  }
+  await openLink(page, '进入工作台').click();
+  await page.waitForURL(fixture.origin + '/orgs/' + fixture.sameB);
+  await heading(page, 'P05 同名小组');
+  await nav.locator('a[href="/orgs/' + fixture.sameB + '/members"]').waitFor();
+
+  for (const width of [1440, 768, 390, 375, 360, 320]) {
+    await page.setViewportSize({ width, height: 390 });
+    if (width === 320) {
+      await action(page, '颜色模式').click();
+      await page.getByRole('menuitem', { name: '深色', exact: true }).click();
+    }
+    const expand = action(page, '展开导航');
+    if (await expand.isVisible()) await expand.press('Enter');
+    await nav.waitFor();
+    const report = await nav.evaluate((element) => {
+      const main = document.querySelector('main');
+      const banner = document.querySelector('header');
+      const y = banner.getBoundingClientRect().y;
+      const scroll = main.scrollTop;
+      const headers = [...element.querySelectorAll('.MuiListSubheader-root')];
+      element.scrollTop = 0;
+      const first = headers[0].getBoundingClientRect().y;
+      element.scrollTop = element.scrollHeight;
+      return {
+        overflow: element.scrollHeight > element.clientHeight,
+        moves: headers[0].getBoundingClientRect().y < first,
+        staticHeaders: headers.every((header) => getComputedStyle(header).position !== 'sticky'),
+        independent: main.scrollTop === scroll && banner.getBoundingClientRect().y === y,
+      };
+    });
+    assert(report.overflow && report.moves && report.staticHeaders && report.independent, `P05 sidebar geometry at ${width}: ${JSON.stringify(report)}`);
+    const item = openLink(nav, '审计记录');
+    await item.focus();
+    assert(await item.evaluate((node) => document.activeElement === node));
+    if (width < 600) {
+      if (evidence) await page.screenshot({ path: join(evidence, `p05-drawer-${width}.png`) });
+      await page.keyboard.press('Escape');
+    }
+    await quick.waitFor();
+    const [brandBox, languageBox, accountBox] = await Promise.all([
+      openLink(banner, 'OpenAuth').boundingBox(), action(banner, '语言').boundingBox(), action(banner, '账号操作').boundingBox(),
+    ]);
+    assert(brandBox.x + brandBox.width <= languageBox.x + 1 && accountBox.x + accountBox.width <= width + 1,
+      `P05 header actions fit at ${width}px`);
+    await assertLayout(page, width, `p05-sidebar-${width}.png`);
+  }
+  await action(page, '颜色模式').click();
+  await page.getByRole('menuitem', { name: '浅色', exact: true }).click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await action(page, '收起导航').press('Enter');
+  await openLink(nav, '组织概览').focus();
+  await action(page, '展开导航').press('Enter');
+  console.log('P05-A01/A02 1440, 768, 390, 375, 360, 320 layout, keyboard and same-name duty paths passed');
+}
+
+function messageButton(page) {
+  return page.getByRole('link', { name: /^站内消息/ });
+}
+
+async function waitForMessage(page, requestId, kind) {
+  const deadline = Date.now() + 12_000;
+  do {
+    const response = await page.request.get(fixture.origin + '/v1/management/messages', { timeout: 3_000 });
+    try {
+      assert.equal(response.status(), 200);
+      const { data } = await response.json();
+      const message = data.find((item) => item.request_id === requestId && item.kind === kind);
+      if (message) return message.id;
+    } finally {
+      await response.dispose();
+    }
+    await delay(250);
+  } while (Date.now() < deadline);
+  assert.fail(`No ${kind} message delivered for request ${requestId}`);
+}
+
+async function viewMessage(page, label, requestId, kind) {
+  const id = await waitForMessage(page, requestId, kind);
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await messageButton(page).click();
+  await heading(page, '站内消息');
+  const unreadList = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.ok() && url.pathname === '/v1/management/messages' && url.searchParams.get('unread') === 'true';
+  });
+  await action(page, '仅看未读').click();
+  const { data: unread } = await (await unreadList).json();
+  assert(unread.some((item) => item.id === id));
+  await openLink(page, `站内消息 · ${unread.length} 条未读`).waitFor();
+  const message = page.getByRole('main').locator(`a[href="/account/messages/${id}"]`);
+  await message.waitFor();
+  assert.match(await message.innerText(), label);
+  await message.click();
+  const detail = page.url();
+  await action(page, '标记为已读').click();
+  await page.getByRole('main').getByText('已读', { exact: true }).waitFor();
+  await page.reload();
+  await page.getByRole('main').getByText('已读', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '标记为已读', exact: true }).count(), 0);
+  await openLink(page, '打开申请').click();
+  await page.waitForURL((url) => url.pathname.includes(requestId));
+  return detail;
+}
+
+async function profileFlow(page) {
+  const crumbs = page.getByRole('navigation', { name: '面包屑' });
+  assert.deepEqual(await crumbs.locator('li:not(.MuiBreadcrumbs-separator)').allTextContents(), ['个人中心', '资料与安全']);
+  await assertLocalRefresh(page, '/v1/profile');
+
+  const profile = await (await page.request.get(fixture.origin + '/v1/profile')).json();
+  const name = page.locator('input[name="name"]');
+  const phone = page.locator('input[name="phone"]');
+  const save = action(page, '保存资料');
+  await name.fill(profile.display_name + ' ');
+  assert(await save.isDisabled());
+  await name.press('Enter');
+  assert.equal(await page.getByText('资料已保存。', { exact: true }).count(), 0);
+
+  const upload = action(page, '上传头像');
+  const uploadEnabled = page.locator('button[aria-label="上传头像"]:enabled');
+  await uploadEnabled.waitFor();
+  assert((await upload.boundingBox()).width >= 88);
+  const chooser = page.waitForEvent('filechooser');
+  await upload.press('Enter');
+  assert.equal(await (await chooser).element().getAttribute('accept'), 'image/jpeg,image/png');
+
+  for (const values of [
+    { display_name: 'P04 Profile Updated', phone: '+86 555 0100' },
+    { display_name: profile.display_name, phone: profile.phone ?? '' },
+  ]) {
+    await name.fill(values.display_name);
+    await phone.fill(values.phone);
+    const saved = page.waitForResponse((response) => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === '/v1/management/me/profile');
+    await save.click();
+    const response = await saved;
+    assert(response.ok());
+    const { display_name, phone: submittedPhone } = response.request().postDataJSON();
+    assert.deepEqual({ display_name, phone: submittedPhone }, values);
+    await page.getByText('资料已保存。', { exact: true }).last().waitFor();
+    await uploadEnabled.waitFor();
+    assert(await save.isDisabled());
+  }
+  await assertLayout(page, 390, 'p04-mobile-profile.png');
 }
 
 async function memberFlow(page) {
-  await signIn(page, fixture.member, '/account', '个人中心');
+  await signIn(page, fixture.member, '/account', '资料与安全');
+  await profileFlow(page);
   assert.equal(await page.getByRole('navigation', { name: '主导航' }).filter({ visible: true }).getByText('系统管理', { exact: true }).count(), 0);
   await openLink(page.getByRole('main'), '在组织树中定位').first().waitFor();
-  const rosterButton = action(page, 'P04 Group的直属成员');
+  const rosterButton = openLink(page, 'P04 Group的直属成员');
   await rosterButton.click();
-  const roster = page.getByRole('dialog', { name: 'P04 Group的直属成员' });
+  const roster = page.getByRole('region', { name: 'P04 Group的直属成员' });
   await action(roster, '下一页').click();
   await action(roster, '上一页').click();
-  await page.keyboard.press('Escape');
+  await page.goBack();
   await roster.waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'P04 Group的直属成员');
+  await heading(page, '资料与安全');
 
   const node = '/account/organizations/' + fixture.group;
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -406,15 +680,16 @@ async function memberFlow(page) {
   await page.getByText(/无权执行此操作/).waitFor();
   await open(page, '/account/organizations/' + fixture.wide, '组织浏览');
   await action(page, '返回组织树').click();
-  const wide = tree.getByText('P04 Wide Department', { exact: true }).locator('xpath=ancestor::li[@role="treeitem"][1]');
-  await wide.focus();
-  await wide.press('ArrowRight');
+  const wideLabel = tree.getByText('P04 Wide Department', { exact: true });
+  await wideLabel.click();
   const more = tree.getByText('加载更多', { exact: true });
   await more.waitFor();
   const moreResponse = page.waitForResponse((response) => response.url().includes('/directory/children?') && response.url().includes('&cursor='));
   await more.click();
   assert.equal((await moreResponse).status(), 200);
   await assertLayout(page, 390, 'p04-mobile-tree.png');
+  await action(page, '打开组织详情').click();
+  await page.getByRole('region', { name: 'P04 Wide Department', exact: true }).waitFor();
 
   await open(page, '/account/requests/' + fixture.transfer, '调动 · M3 base');
   await page.getByText('已批准', { exact: true }).first().waitFor();
@@ -428,8 +703,23 @@ async function memberFlow(page) {
   await page.getByText('服务暂时不可用，请稍后重试。', { exact: true }).waitFor();
   await action(page, '重试').click();
   await page.getByRole('heading', { name: 'M3 p04', exact: true }).waitFor();
-  await page.getByText('登记当前可用', { exact: true }).waitFor();
-  await page.getByText('基地直属成员', { exact: true }).waitFor();
+  const ordinary = page.getByRole('region', { name: 'M3 p04' });
+  await ordinary.getByText('登记当前可用', { exact: true }).waitFor();
+  await ordinary.getByText('基地直属成员', { exact: true }).waitFor();
+  assert.equal(await action(ordinary, '快速登录').count(), 0);
+  await viewMessage(page, /审批进度更新 · 调动 · M3 base/, fixture.transfer, 'result');
+  await page.getByText('已批准', { exact: true }).first().waitFor();
+  await open(page, '/account/requests?action=create', '发起组织申请');
+  await select(page, '申请类型', '退出');
+  await select(page, '原成员关系', 'P04 Group');
+  await page.locator('textarea[name="reason"]').fill('P05 submit a personal organization request inline');
+  const submitted = page.waitForResponse((response) => response.url().endsWith('/membership-requests') && response.request().method() === 'POST');
+  await action(page, '提交申请').click();
+  await action(page.getByRole('dialog'), '确认').click();
+  const requested = await submitted;
+  assert.equal(requested.status(), 200);
+  const personalRequest = await requested.json();
+  await page.waitForURL(fixture.origin + '/account/requests/' + personalRequest.id);
 
   await page.setViewportSize({ width: 320, height: 740 });
   await action(page, '颜色模式').click();
@@ -442,6 +732,16 @@ async function memberFlow(page) {
   await assertLayout(page, 320, 'p04-mobile-dark.png');
   await open(page, '/system/accounts', '无法访问当前范围');
   console.log('A07–A08 390px roster, focus, large tree, progress, 503 recovery and 320px dark navigation passed');
+  await open(page, '/account/applications', '我的应用');
+  const pilot = page.getByRole('region', { name: 'P05 Browser Pilot' });
+  await action(pilot, '快速登录').click();
+  await page.waitForURL(fixture.pilotOrigin + '/');
+  await heading(page, 'P05 试点业务页');
+  const admitted = await page.request.get(fixture.pilotOrigin + '/protected');
+  assert.equal(admitted.status(), 200);
+  const identity = await admitted.json();
+  assert(identity.issuer === fixture.origin && identity.sub === fixture.pilotSubject && identity.registration_id === fixture.pilotId);
+  console.log('P05-A09 browser reached the independent protected page as the initiating subject');
 }
 
 function cardBounds(cards) {
@@ -499,8 +799,9 @@ async function assertSystemLoading(page) {
   }
 }
 
-async function systemFlow(page) {
-  await signIn(page, fixture.system, '/account', '个人中心');
+async function systemFlow(page, staffId) {
+  await signIn(page, fixture.system, '/system/registrations?action=create', '登记应用');
+  await open(page, '/account', '资料与安全');
   await assertSystemLoading(page);
   const nav = page.getByRole('navigation', { name: '主导航' }).filter({ visible: true });
   const systemEntry = openLink(nav, '系统管理');
@@ -524,9 +825,9 @@ async function systemFlow(page) {
   await open(page, '/system/accounts', '全局账号');
   await assertPageHeader(page);
   await page.locator('input[name="q"]').fill('P04 Member');
-  await action(page, '查询').click();
+  assert.equal(await action(page, '查询').count(), 0);
   await page.getByRole('gridcell', { name: 'P04 Member', exact: true }).waitFor();
-  await action(page, '代建账号').click();
+  await openLink(page, '代建账号').click();
   await select(page, '账号类型', '跨基地账号');
   await page.locator('input[name="name"]').fill('P04 Browser Cross');
   await page.locator('textarea[name="reason"]').fill('P04 system-managed cross-base account');
@@ -538,11 +839,51 @@ async function systemFlow(page) {
   await open(page, '/system/accounts/' + cross.id, 'P04 Browser Cross');
   await page.getByText('跨基地账号', { exact: true }).waitFor();
   await action(page, '修改展示名').waitFor();
+  await open(page, '/system/approvals/accounts', '审批待办');
+  await page.getByRole('gridcell', { name: 'P04 Browser Cross', exact: true }).click();
+  await page.waitForURL(fixture.origin + '/system/accounts/' + cross.id + '?action=activate');
+  await open(page, '/system/organizations', '基地与组织');
+  await page.getByRole('tree', { name: '组织树' }).getByText('P04 Other Base', { exact: true }).waitFor();
+  await assertGap(page.locator('input[name="q"]'), page.getByRole('region', { name: '组织树' }));
+  await page.locator('input[name="q"]').fill('P05 Browser Archived');
+  await select(page, '状态', '已归档');
+  assert.equal(await action(page, '查询').count(), 0);
+  await page.getByRole('region', { name: '匹配组织' }).getByText('P05 Browser Archived').click();
+  await page.getByText('M3 base / P04 Wide Department / P05 Browser Archived', { exact: true }).waitFor();
+  await openLink(page, '打开组织详情').click();
+  await page.waitForURL(fixture.origin + '/system/organizations/' + fixture.archived);
+  await heading(page, 'P05 Browser Archived');
+  const systemOrg = '/system/organizations/' + fixture.wide;
+  await open(page, systemOrg + '/members?action=create', '代建账号');
+  await page.locator('input[name="name"]').fill('P05 System Scoped Account');
+  await page.locator('textarea[name="reason"]').fill('P05 build an account in a system-selected organization');
+  await action(page, '创建待激活账号').click();
+  await closeResult(page);
+  await page.getByRole('gridcell', { name: 'P05 System Scoped Account', exact: true }).waitFor();
+  await open(page, systemOrg + '/members?action=add', '添加直属成员');
+  await page.locator('input[name="account"]').fill(staffId);
+  await page.locator('textarea[name="reason"]').fill('P05 add a direct member in the system workspace');
+  await action(page, '添加直属成员').click();
+  await closeResult(page);
+  await page.getByRole('gridcell', { name: 'P04 Browser Staff', exact: true }).waitFor();
+  await open(page, systemOrg + '/duties?action=change', '变更职责');
+  await page.locator('input[name="candidate"]').fill(staffId);
+  await page.locator('textarea[name="reason"]').fill('P05 appoint a duty in the system workspace');
+  await action(page, '提交职责变更').click();
+  await closeResult(page);
+  await page.getByRole('gridcell', { name: 'P04 Browser Staff', exact: true }).waitFor();
 
   await open(page, '/system/registrations', '应用登记');
   const registrationsHeader = await assertPageHeader(page);
   assert.equal(await openLink(registrationsHeader, '接入文档').count(), 0);
   const docsLink = openLink(page, '接入文档');
+  await assertGap(page.getByRole('combobox', { name: /^状态/ }), docsLink);
+  const activeRegistrations = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === '/v1/management/registrations/page' && url.searchParams.get('state') === 'active';
+  });
+  await select(page, '状态', '有效');
+  assert((await activeRegistrations).ok());
   const [refreshSize, docsSize] = await Promise.all([action(registrationsHeader, '刷新').boundingBox(), docsLink.boundingBox()]);
   assert.equal(refreshSize.height, docsSize.height);
   const avatarButton = action(page, '账号操作');
@@ -551,8 +892,8 @@ async function systemFlow(page) {
   assert.deepEqual(await avatar.boundingBox(), await avatarButton.boundingBox());
   await page.getByRole('grid').waitFor();
   await assertLayout(page, 1440, 'p04-desktop-registration-list.png');
-  await action(page, '登记应用').click();
-  const registration = page.getByRole('dialog', { name: '登记应用' });
+  await openLink(page, '登记应用').click();
+  const registration = page.getByRole('main');
   await select(page, '基地', 'M3 base');
   for (const [name, value] of Object.entries({
     key: 'p04-browser', name: 'P04 Browser App', client: 'p04-browser-client', audience: 'p04-browser-audience',
@@ -564,7 +905,7 @@ async function systemFlow(page) {
   await action(registration, '登记并生成凭证').click();
   const result = await (await saved).json();
   assert(result.client_secret && result.application_credential);
-  const receipt = page.getByRole('dialog', { name: '操作结果' });
+  const receipt = page.getByRole('region', { name: '操作结果' });
   await receipt.getByLabel('OIDC 客户端秘密', { exact: true }).waitFor();
   const heartbeat = await page.request.post(fixture.origin + '/v1/application/heartbeat', {
     data: { instance_name: 'p04-browser-node' }, headers: { Authorization: 'Bearer ' + result.application_credential },
@@ -642,17 +983,46 @@ async function systemFlow(page) {
   console.log('A06–A08 registration, heartbeat, lifecycle, one-time secrets and lost response recovery passed');
 }
 
+async function invitationFlow(system, candidate) {
+  await open(system, '/system/organizations?action=create', '创建组织');
+  await system.locator('input[name="name"]').fill('P05 Browser Invitation Base');
+  await system.locator('input[name="candidate"]').fill(fixture.candidateId);
+  await system.locator('textarea[name="reason"]').fill('P05 create the first administrator invitation in the browser');
+  const waiting = system.waitForResponse((response) => response.url().endsWith('/management/organizations') && response.request().method() === 'POST');
+  await action(system, '邀请首任管理员').click();
+  const response = await waiting;
+  assert.equal(response.status(), 200);
+  const invitation = await response.json();
+  await closeResult(system);
+  await signIn(candidate, fixture.candidate, '/account', '资料与安全');
+  await viewMessage(candidate, /首任管理员邀请 · P05 Browser Invitation Base/, invitation.id, 'invitation');
+  await action(candidate, '接受邀请').click();
+  await candidate.locator('textarea[name="reason"]').fill('P05 recipient accepts');
+  await action(candidate, '确认决定').click();
+  await closeResult(candidate);
+  await viewMessage(system, /待审批 · 首任管理员邀请 · P05 Browser Invitation Base/, invitation.id, 'approval');
+  await action(system, '批准').click();
+  await system.locator('textarea[name="reason"]').fill('P05 system enables the candidate base');
+  await action(system, '确认决定').click();
+  await closeResult(system);
+  await system.getByText('已批准', { exact: true }).first().waitFor();
+  console.log('P05-A03/A04/A05/A07 inline creation, organization search and invitation decision passed');
+}
+
 let currentPage;
 try {
   const manager = currentPage = await newPage(1440);
   await publicFlow(manager);
-  await managerFlow(manager);
+  const staffId = await managerFlow(manager);
   await manager.context().close();
   const member = currentPage = await newPage(390, 844);
   await memberFlow(member);
   await member.context().close();
   const system = currentPage = await newPage(1440);
-  await systemFlow(system);
+  await systemFlow(system, staffId);
+  const candidate = currentPage = await newPage(390, 844);
+  await invitationFlow(system, candidate);
+  await candidate.context().close();
   await system.context().close();
   assert.deepEqual(errors, []);
   console.log('Production-build browser verification passed in Chromium ' + browser.version());

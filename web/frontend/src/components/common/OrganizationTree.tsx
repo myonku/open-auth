@@ -21,12 +21,14 @@ interface Branch {
 
 const emptyPaths: DirectoryNode[][] = [];
 
-export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, selected, onSelect, describe }: {
+export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, selected, onSelect, describe, system = false, includeArchived = false }: {
   root?: string;
   paths?: DirectoryNode[][];
   selected?: string;
-  onSelect: (id: string, name: string) => void;
+  onSelect: (id: string, name: string, hasChildren: boolean) => void;
   describe?: (node: DirectoryNode) => ReactNode;
+  system?: boolean;
+  includeArchived?: boolean;
 }) {
   const { t } = useTranslation(['management', 'common']);
   const [branches, setBranches] = useState<Record<string, Branch>>({});
@@ -38,7 +40,7 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
   const select = (id: string) => {
     const node = paths.flat().find((item) => item.id === id) ??
       Object.values(branches).flatMap((branch) => branch.nodes).find((item) => item.id === id);
-    if (node) onSelect(id, node.name);
+    if (node) onSelect(id, node.name, node.has_children);
   };
 
   useEffect(() => {
@@ -50,9 +52,9 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
     if (active.current.has(id)) return;
     const controller = new AbortController();
     active.current.set(id, controller);
-    const params = new URLSearchParams({ parent_id: id, ...(cursor && { cursor }) });
+    const params = new URLSearchParams({ parent_id: id, ...(cursor && { cursor }), ...(includeArchived && { include_archived: 'true' }) });
     setBranches((current) => ({ ...current, [id]: { ...current[id], nodes: current[id]?.nodes ?? [], loading: true, error: undefined } }));
-    void get<DirectoryPage>('/management/directory/children?' + params, controller.signal).then(
+    void get<DirectoryPage>('/management/' + (system ? 'system-organizations' : 'directory') + '/children?' + params, controller.signal).then(
       (page) => {
         if (controller.signal.aborted) return;
         setBranches((current) => ({
@@ -65,7 +67,7 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
         setBranches((current) => ({ ...current, [id]: { ...current[id], loading: false, error, retry: cursor } }));
       },
     ).finally(() => { if (active.current.get(id) === controller) active.current.delete(id); });
-  }, []);
+  }, [includeArchived, system]);
 
   useEffect(() => {
     for (const id of openBranches.split(',')) {
@@ -108,7 +110,7 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
       {branches[root]?.error !== undefined && <Failure error={branches[root].error} retry={() => load(root, branches[root].retry)} />}
       {branches[root] && !branches[root].loading && !branches[root].nodes.length && !branches[root].error
         ? <Typography color="text.secondary">{t('workspace.noChildren')}</Typography>
-        : <SimpleTreeView aria-label={t('workspace.tree')} expansionTrigger="iconContainer"
+        : <SimpleTreeView aria-label={t('workspace.tree')} expansionTrigger="content"
           expandedItems={expanded} selectedItems={selected ?? null}
           sx={{
             minWidth: 0,
@@ -116,7 +118,6 @@ export default function OrganizationTree({ root = EMPTY_ID, paths = emptyPaths, 
             [`& .${treeItemClasses.groupTransition}`]: { borderInlineStart: '1px solid', borderColor: 'divider', ml: 1, pl: 0.5 },
           }}
           onItemExpansionToggle={(_, id, open) => setOverrides((current) => ({ ...current, [id]: open }))}
-          onItemClick={(_, id) => { if (id === selected) select(id); }}
           onSelectedItemsChange={(_, id) => {
             if (!id) return;
             const [action, parent] = id.split(':');

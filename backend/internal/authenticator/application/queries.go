@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/entitlement"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
@@ -11,6 +12,17 @@ import (
 )
 
 func (p *Service) LookupRegistration(ctx context.Context, a session.Actor, org, exact uuid.UUID) ([]ApplicationView, error) {
+	return p.lookupRegistrations(ctx, a, org, exact, uuid.Nil, uuid.Nil, "", 200, false)
+}
+
+func (p *Service) FilterRegistrations(ctx context.Context, a session.Actor, after, base uuid.UUID, state string, limit int) ([]ApplicationView, error) {
+	if !a.System {
+		return nil, authenticator.ErrForbidden
+	}
+	return p.lookupRegistrations(ctx, a, uuid.Nil, uuid.Nil, after, base, state, limit, true)
+}
+
+func (p *Service) lookupRegistrations(ctx context.Context, a session.Actor, org, exact, after, base uuid.UUID, state string, limit int, page bool) ([]ApplicationView, error) {
 	tx, err := dbx.Begin(ctx, p.db)
 	if err != nil {
 		return nil, err
@@ -25,13 +37,18 @@ func (p *Service) LookupRegistration(ctx context.Context, a session.Actor, org, 
 		}
 	}
 	id := dbx.NullableID(exact)
+	order := "r.name,r.id"
+	if page {
+		order = "r.id"
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.base_id,r.name,r.state,r.app_key,c.id,c.audience,r.version,
 		r.branding_version,r.state<>'closed' AND EXISTS(SELECT 1 FROM app_logo l WHERE l.registration_id=r.id),
-		IF(?,c.redirect_uri,''),IF(?,r.ttl_seconds,0),? AND r.sync_display_name,r.credential_version,c.secret_version
-		FROM app_registration r JOIN oidc_client c ON c.registration_id=r.id
-		WHERE (? IS NULL OR r.id=?) AND (? OR EXISTS(SELECT 1 FROM grant_source g
-			WHERE g.registration_id=r.id AND g.holder_org_id=? AND g.ended_at IS NULL)) ORDER BY r.name,r.id LIMIT 200`,
-		a.System, a.System, a.System, id, id, a.System, org[:])
+		IF(?,c.redirect_uri,''),IF(?,r.ttl_seconds,0),? AND r.sync_display_name,r.credential_version,c.secret_version,b.name,IF(?,COALESCE(r.launch_uri,''),'')
+		FROM app_registration r JOIN oidc_client c ON c.registration_id=r.id JOIN organization b ON b.id=r.base_id
+		WHERE r.id>? AND (? IS NULL OR r.id=?) AND (? IS NULL OR r.base_id=?) AND (?='' OR r.state=?)
+		AND (? OR EXISTS(SELECT 1 FROM grant_source g
+			WHERE g.registration_id=r.id AND g.holder_org_id=? AND g.ended_at IS NULL)) ORDER BY `+order+` LIMIT ?`,
+		a.System, a.System, a.System, a.System, after[:], id, id, dbx.NullableID(base), base[:], state, state, a.System, org[:], limit)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +57,7 @@ func (p *Service) LookupRegistration(ctx context.Context, a session.Actor, org, 
 	for rows.Next() {
 		var v ApplicationView
 		if err := rows.Scan(&v.ID, &v.Base, &v.Name, &v.State, &v.Key, &v.Client, &v.Audience,
-			&v.Version, &v.BrandingVersion, &v.HasLogo, &v.Redirect, &v.TTL, &v.SyncDisplay, &v.CredentialVersion, &v.OIDCSecretVersion); err != nil {
+			&v.Version, &v.BrandingVersion, &v.HasLogo, &v.Redirect, &v.TTL, &v.SyncDisplay, &v.CredentialVersion, &v.OIDCSecretVersion, &v.BaseName, &v.LaunchURI); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -59,6 +76,7 @@ func (p *Service) LookupRegistration(ctx context.Context, a session.Actor, org, 
 type ApplicationView struct {
 	ID                uuid.UUID `json:"id"`
 	Base              uuid.UUID `json:"base_id"`
+	BaseName          string    `json:"base_name"`
 	Name              string    `json:"name"`
 	State             string    `json:"state"`
 	Key               string    `json:"app_key"`
@@ -68,6 +86,7 @@ type ApplicationView struct {
 	BrandingVersion   uint64    `json:"branding_version,string"`
 	HasLogo           bool      `json:"has_logo"`
 	Redirect          string    `json:"redirect_uri,omitempty"`
+	LaunchURI         string    `json:"launch_uri,omitempty"`
 	TTL               uint32    `json:"ttl_seconds,omitempty"`
 	SyncDisplay       bool      `json:"sync_display_name"`
 	CredentialVersion uint64    `json:"credential_version,string"`

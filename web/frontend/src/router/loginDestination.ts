@@ -9,6 +9,10 @@ const workDecisions = ['approve', 'reject'];
 const personalDecisions = ['accept', 'withdraw'];
 const audit: QueryRules = { operation: 'id', task: 'id' };
 const fixed: Record<string, QueryRules> = {
+  '/account/requests': { action: ['create'] },
+  '/system/accounts': { action: ['create'] },
+  '/system/organizations': { action: ['create'], node: 'id' },
+  '/system/registrations': { action: ['create'] },
   '/audit': audit,
   '/system/audit': audit,
   '/organizations': { org: 'id', account: 'id', scope: 'id', action: [...organizationActions, ...memberActions] },
@@ -19,8 +23,12 @@ const dynamic: [RegExp, QueryRules][] = [
   [/^\/orgs\/[^/]+\/audit$/, audit],
   [/^\/account\/requests\/[^/]+$/, { decision: personalDecisions }],
   [/^\/(orgs\/[^/]+|system)\/approvals\/[^/]+\/[^/]+$/, { decision: workDecisions }],
-  [/^\/orgs\/[^/]+$/, { action: ['rename'] }],
-  [/^\/(orgs\/[^/]+\/children|system\/organizations)\/[^/]+$/, { action: organizationActions }],
+  [/^\/orgs\/[^/]+$/, { action: ['rename', 'create'] }],
+  [/^\/orgs\/[^/]+\/children\/[^/]+$/, { action: [...organizationActions, 'duty'] }],
+  [/^\/system\/organizations\/[^/]+$/, { action: [...organizationActions, 'create'] }],
+  [/^\/(orgs|system\/organizations)\/[^/]+\/members$/, { action: ['create', 'add'] }],
+  [/^\/(orgs|system\/organizations)\/[^/]+\/duties$/, { action: ['change'] }],
+  [/^\/orgs\/[^/]+\/grants\/[^/]+$/, { action: ['grant'] }],
   [/^\/(orgs\/[^/]+\/members|system\/accounts|system\/organizations\/[^/]+\/members)\/[^/]+$/, { action: memberActions }],
   [/^\/system\/registrations\/[^/]+$/, { view: ['settings', 'lifecycle', 'delivery', 'sources'] }],
   [/^\/(orgs\/[^/]+\/grants|system\/registrations)\/[^/]+\/sources\/[^/]+$/, { action: ['revoke'] }],

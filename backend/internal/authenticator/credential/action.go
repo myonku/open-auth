@@ -54,6 +54,7 @@ type CredentialRequest struct {
 	Verified bool      `json:"identity_verified"`
 	Password string    `json:"current_password"`
 	Email    string    `json:"email"`
+	Version  *uint64   `json:"expected_version,string,omitempty"`
 }
 
 func (p *Service) IssueCredential(ctx context.Context, a session.Actor, id uuid.UUID, key string, in CredentialRequest) (operation.Result, error) {
@@ -70,22 +71,31 @@ func (p *Service) IssueCredential(ctx context.Context, a session.Actor, id uuid.
 		return operation.Result{}, err
 	}
 	in.Password = ""
-	return p.operations.Run(ctx, a.ID.String(), "issue_credential", key, struct {
+	var duty uuid.UUID
+	return p.operations.RunChecked(ctx, a.ID.String(), "issue_credential", key, struct {
 		Target uuid.UUID
 		Input  CredentialRequest
-	}{id, in}, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
+	}{id, in}, func(ctx context.Context, tx *sql.Tx) error {
 		if err := organization.LockTargetAccounts(ctx, tx, id, a.ID, in.Org); err != nil {
-			return operation.Result{}, err
+			return err
 		}
 		if err := session.RecheckActor(ctx, tx, a); err != nil {
-			return operation.Result{}, err
+			return err
 		}
-		duty, err := organization.CanManageAccount(ctx, tx, a, id, in.Org)
+		duty, err = organization.CanManageAccount(ctx, tx, a, id, in.Org)
 		if err != nil {
-			return operation.Result{}, err
+			return err
 		}
-		if err := p.engine.CheckPasswordProof(ctx, tx, a.ID, proof); err != nil {
-			return operation.Result{}, err
+		return p.engine.CheckPasswordProof(ctx, tx, a.ID, proof)
+	}, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
+		if in.Version != nil {
+			state, err := readCredentialState(ctx, tx, id)
+			if err != nil {
+				return operation.Result{}, err
+			}
+			if state.accountVersion != *in.Version {
+				return operation.Result{}, authenticator.ErrVersion
+			}
 		}
 		result, err := p.CreateAction(ctx, tx, a, id, in.Org, duty, op, in.Purpose, in.Channel, in.Reason, in.Email)
 		if err != nil {

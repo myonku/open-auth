@@ -90,6 +90,9 @@ func (p *Service) CreateOrganization(ctx context.Context, a session.Actor, key s
 			if _, err := tx.ExecContext(ctx, "INSERT INTO approval_step (request_id,side,org_id) VALUES (?,'system',?)", req[:], id[:]); err != nil {
 				return operation.Result{}, err
 			}
+			if err := enqueueNotification(ctx, tx, req, 1, "invitation", "", ""); err != nil {
+				return operation.Result{}, err
+			}
 			if err := operation.Audit(ctx, tx, a.ID, id, in.Candidate, uuid.Nil, op, "invite_base", in.Reason); err != nil {
 				return operation.Result{}, err
 			}

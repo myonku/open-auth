@@ -14,6 +14,8 @@ import { WorkspaceLinksSkeleton } from '../components/common/WorkspaceLinks';
 import { pageMeta } from '../config/pageMeta';
 import DashboardTheme from '../theme/dashboard/DashboardTheme';
 import AccountMenu from '../layouts/AccountMenu';
+import DutyMenu from '../layouts/DutyMenu';
+import MessageButton from '../layouts/MessageButton';
 import AuthLayout from '../layouts/AuthLayout';
 import DashboardLayout from '../layouts/DashboardLayout';
 import { dashboardNavigation } from '../layouts/navigation';
@@ -32,6 +34,8 @@ const Account = lazy(() => import('../views/management/Account'));
 const OrganizationBrowser = lazy(() => import('../views/management/OrganizationBrowser'));
 const PersonalApplications = lazy(() => import('../views/management/PersonalApplications'));
 const Approvals = lazy(() => import('../views/management/Approvals'));
+const ActivationQueue = lazy(() => import('../views/management/ActivationQueue'));
+const Messages = lazy(() => import('../views/management/Messages'));
 const SystemHome = lazy(() => import('../views/management/SystemHome'));
 const Organizations = lazy(() => import('../views/management/Organizations'));
 const Members = lazy(() => import('../views/management/Members'));
@@ -59,7 +63,7 @@ function Dashboard() {
 
   const acting = matchPath('/orgs/:actingOrgId/*', pathname)?.params.actingOrgId?.toLowerCase();
   const authorized = session?.me.duties.some((duty) => duty.organization_id === acting);
-  const navigation = dashboardNavigation(session?.me, authorized ? acting : undefined, state.status === 'anonymous');
+  const navigation = dashboardNavigation(session?.me, session?.actingOrgId, state.status === 'anonymous');
   const scope = authorized ? 'organization' : session?.me.system_admin && matchPath('/system/*', pathname) ? 'system' : undefined;
   const systemLinks = matchPath('/system', pathname) ? navigation.find((group) => group.id === 'system')?.items : undefined;
   const signIn = t('actions.signIn');
@@ -67,7 +71,7 @@ function Dashboard() {
   return (
     <DashboardTheme>
       <DashboardLayout navigation={navigation}
-        actions={session ? <AccountMenu /> : signInAvailable && (wide ? (
+        actions={session ? <><DutyMenu /><MessageButton key={session.me.navigation_scope} /><AccountMenu /></> : signInAvailable && (wide ? (
           <Button href="/platform/login" variant="contained" size="small">{signIn}</Button>
         ) : (
           <Tooltip title={signIn}>
@@ -78,7 +82,7 @@ function Dashboard() {
           {systemLinks && <WorkspaceLinksSkeleton count={systemLinks.length} />}
         </PageSkeleton>}>
           {pathname === '/' && hash === '#onboarding' ? <Navigate to="/onboarding" replace /> : (
-            <Outlet key={session && !publicPage ? session.me.id : undefined} />
+            <Outlet key={session && !publicPage ? session.me.navigation_scope : undefined} />
           )}
         </Suspense>
       </DashboardLayout>
@@ -135,6 +139,7 @@ export default function AppRoutes() {
               {publicDashboardPages.map(({ path, element }) => <Route key={path} path={path} element={element} />)}
               <Route path="account" element={<Account />} />
               <Route path="account/requests/:requestId?" element={<Approvals />} />
+              <Route path="account/messages/:messageId?" element={<Messages />} />
               <Route path="account/organizations/:orgId?">
                 <Route index element={<OrganizationBrowser />} />
                 <Route path="members" element={<OrganizationBrowser />} />
@@ -147,6 +152,7 @@ export default function AppRoutes() {
                 <Route path="members/:accountId?" element={<Members />} />
                 <Route path="duties" element={<Duties />} />
                 <Route path="approvals" element={<Approvals />} />
+                <Route path="approvals/accounts" element={<ActivationQueue />} />
                 <Route path="approvals/:requestId/:side" element={<Approvals />} />
                 <Route path="grants/:registrationId?">
                   <Route index element={<Applications />} />
@@ -163,6 +169,7 @@ export default function AppRoutes() {
                 </Route>
                 <Route path="accounts/:accountId?" element={<Members />} />
                 <Route path="approvals" element={<Approvals />} />
+                <Route path="approvals/accounts" element={<ActivationQueue />} />
                 <Route path="approvals/:requestId/:side" element={<Approvals />} />
                 <Route path="registrations/:registrationId?">
                   <Route index element={<Applications />} />

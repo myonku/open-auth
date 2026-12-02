@@ -72,6 +72,9 @@ func (p *Service) Register(ctx context.Context, key string, in Registration) (op
 		if _, err := tx.ExecContext(ctx, "INSERT INTO approval_step (request_id,side,org_id) VALUES (?,'target',?)", id[:], org.ID[:]); err != nil {
 			return operation.Result{}, err
 		}
+		if err := enqueueNotification(ctx, tx, id, 1, "approval", "target", ""); err != nil {
+			return operation.Result{}, err
+		}
 		return operation.Result{ID: id, State: "pending"}, operation.Audit(ctx, tx, uuid.Nil, org.ID, uuid.Nil, uuid.Nil, op, "register")
 	})
 }
