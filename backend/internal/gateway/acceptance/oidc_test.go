@@ -31,7 +31,7 @@ func TestOIDCAndApplicationAdmission(t *testing.T) {
 	db, origin := server.db, server.origin
 	ctx := t.Context()
 	adminPassword := testSecret(24)
-	if err := server.platform.Sessions.Initialize(ctx, 1, "system-admin", adminPassword); err != nil {
+	if err := server.platform.Sessions.Initialize(ctx, 1, "system-admin", "", adminPassword); err != nil {
 		t.Fatal(err)
 	}
 	admin := newBrowser(t)
@@ -67,7 +67,7 @@ func TestOIDCAndApplicationAdmission(t *testing.T) {
 		var result operation.Result
 		requestJSON(t, admin, origin, "POST", "/v1/management/registrations", "", map[string]any{
 			"base_id": owner.Base, "app_key": name, "name": "Protocol app " + name, "client_id": "client-" + name, "audience": "audience-" + name,
-			"redirect_uri": origin + "/callback/" + name, "ttl_seconds": 86400, "reason": "Register protocol test application",
+			"redirect_uri": origin + "/callback/" + name, "ttl_seconds": 86400, "directory_preset": "production", "reason": "Register protocol test application",
 		}, &result, 200)
 		return result
 	}
@@ -139,9 +139,10 @@ func TestOIDCAndApplicationAdmission(t *testing.T) {
 	admit := func(credential, token string) (int, access.Admission) {
 		t.Helper()
 		data, _ := json.Marshal(map[string]string{"access_token": token})
-		req, _ := http.NewRequestWithContext(ctx, "POST", origin+"/v1/application/admissions", strings.NewReader(string(data)))
+		req, _ := http.NewRequestWithContext(ctx, "POST", origin+"/v2/application/admissions", strings.NewReader(string(data)))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+credential)
+		req.Header.Set("Idempotency-Key", uuid.NewString())
 		r, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)

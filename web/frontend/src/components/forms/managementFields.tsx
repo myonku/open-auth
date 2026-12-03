@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import MenuItem from '@mui/material/MenuItem';
 import { useTranslation } from 'react-i18next';
 import { EMPTY_ID } from '../../api/management';
@@ -13,6 +14,6 @@ export function noneOrId(data: FormData, name: string) {
   return text(data, name).trim() || EMPTY_ID;
 }
 
-export function option(value: string, title: string) {
+export function option(value: string, title: ReactNode) {
   return <MenuItem key={value} value={value}>{title}</MenuItem>;
 }

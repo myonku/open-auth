@@ -32,9 +32,33 @@ npm --prefix web/frontend exec -- playwright install chromium
 
 也可传 `-ChromiumExecutable` 使用已安装的 Chrome。需要查看布局时传 `-EvidenceDirectory` 指向绝对目录，输出分别覆盖桌面、390px 窄屏和 320px 深色场景。测试凭据经夹具进程标准输入传给浏览器，失败截图遮盖密码和一次性结果控件。
 
-夹具建立两个基地、兼任管理员、多关系成员、超过一页的直属名单和超过 250 个节点的目录分支。P-05 在同一工装覆盖同名组织、320/390/768/1440 像素导航、页内操作、归档树定位、消息、邀请及独立试点业务入口。 [Go 夹具与接口断言](../backend/internal/gateway/acceptance/console_test.go) · [浏览器步骤](../web/frontend/scripts/p04-console.mjs) · [P-05 验收矩阵](../.docs/P-05-控制台优化与平台能力实施计划.md#5-验收门槛)
+夹具建立两个基地、兼任管理员、多关系成员、超过一页的直属名单和超过 250 个节点的目录分支。P-05 在同一工装覆盖同名组织、320/390/768/1440 像素导航、页内操作、归档树定位、消息、邀请及独立试点业务入口。 [Go 夹具与接口断言](../backend/internal/gateway/acceptance/console_test.go) · [浏览器步骤](../web/frontend/scripts/p04-console.mjs) · [P-05 验收矩阵](../.docs/archive/2026-12-03/P-05-控制台优化与平台能力实施计划.md#5-验收门槛)
 
 P-05 的隔离接口验收使用 `TestP05ConsoleQueries`、`TestP05Messages`、`TestP05QuickLogin` 和 `TestP05UpgradeBaseline6`。账号队列在真实 MySQL 中核对邮件排队、发送和设密事实。消息使用审批回滚及物化中断验证重试。快登使用独立 OIDC 客户端、真实回调和受保护 API 核对准入主体。回退演练按数据库基线说明从备份恢复原版成套构建。 [配套发布和回退](../schemas/README.md#p-05-配套发布与回退)
+
+## P-06 验收
+
+自动化使用 `TestP06AccountsAndCandidates`、`TestP06DirectoryPilots`、`TestP06DirectoryCapacity` 和 `TestP06UpgradeFromBaseline8`。两个试点各用一个业务 MySQL 库，执行真实 OIDC 回调、v2 准入、快登、JSON 续期和业务 API。对照快照页、持久 Inbox、目录与安全事件水位及旧会话的实际阻断。浏览器套件覆盖 v2 接入文档、显式预设、公开注册重名、390px 键盘切页、本人别名、审批查询、名单列及 P-04/P-05 回归。
+
+二次审查复验使用 `TestP06DirectoryLivePreset`、`TestP06DirectoryCredentialRotation`、`TestP06DirectoryPauseResume` 及扩充后的 `TestP06DirectoryCapacity`。容量夹具包含 125 页，在第 12 页由服务端实际限流，第 24 页断线后启动新消费者。核对业务库的暂存页、投影状态和连续增量确认。 [关闭记录](../.docs/archive/2026-12-03/P-06-账号体验与应用组织目录实施计划.md#7-二次审查问题)
+
+`TestP06ApplicationV2Contracts` 检查旧路由直接返回 404、显式预设及同键重试重新鉴权。`TestP06CutoverPreflight` 使用基线 10 的原版建立启用、暂停和已注销的 v1 登记。验证处置前的阻断、处置后的真实启动、既有无键准入引用和安全水位。`TestP06Baseline10Rollback` 恢复平台及业务库备份，运行原版网关、静态产物和试点，核对恢复代次、冻结、注销、凭证重发和业务会话。基线 8 回退子测试继续验证升级前的原构建。两个回退演练使用 Compose MySQL 的 `mysqldump`、配对的隔离头像库和原 issuer。
+
+为完整验收提供三个配套目录。`P06_BASELINE8_RELEASE` 包含基线 8 网关与 `dist`。`P06_BASELINE10_RELEASE` 包含 v1 的基线 10 网关、试点及 `dist`。`P06_V2_RELEASE` 包含候选网关、试点及 `dist`。Windows 二进制使用 `.exe` 后缀。带构建目录的用例会直接启动对应二进制，目录缺失时该发布演练会跳过。
+
+```powershell
+npm --prefix web/frontend run build
+$env:P06_BASELINE8_RELEASE = 'D:/acceptance/open-auth-baseline8'
+$env:P06_BASELINE10_RELEASE = 'D:/acceptance/open-auth-baseline10-v1'
+$env:P06_V2_RELEASE = 'D:/acceptance/open-auth-v2'
+New-Item -ItemType Directory -Path $env:P06_V2_RELEASE -Force | Out-Null
+go -C backend build -o (Join-Path $env:P06_V2_RELEASE 'open-auth.exe') ./cmd/open-auth
+go -C backend build -o (Join-Path $env:P06_V2_RELEASE 'directory-pilot.exe') ./cmd/directory-pilot
+Copy-Item -LiteralPath web/frontend/dist -Destination $env:P06_V2_RELEASE -Recurse
+./scripts/dev/test-integration.ps1 -Race -ConsoleBrowser
+```
+
+OpenAPI 3.1 验收使用 `openapi-spec-validator backend/internal/gateway/.docs/api/openapi.yaml`。用例和结果见 [P-06 v2 切换验收](../.docs/archive/2026-12-03/P-06-账号体验与应用组织目录实施计划.md#95-切换验收记录)。
 
 ## 一次性浏览器实操
 

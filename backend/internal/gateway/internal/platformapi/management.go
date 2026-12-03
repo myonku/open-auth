@@ -226,6 +226,7 @@ func (g routes) registerManagement(register registerRoute) {
 	register("POST "+api+"/management/requests/{id}/decisions", writePlatformID(g, p.Decide))
 	register("POST "+api+"/management/accounts/{id}/status", writePlatformID(g, p.ChangeStatus))
 	register("POST "+api+"/management/accounts/{id}/display-name", writePlatformID(g, p.Profiles.ManagedName))
+	register("POST "+api+"/management/accounts/{id}/login-alias", writePlatformID(g, p.ManageAlias))
 	register("POST "+api+"/management/accounts/{id}/credential-actions", writePlatformID(g, p.Credentials.IssueCredential))
 	register("POST "+api+"/management/registrations", writePlatform(g, p.Applications.RegisterApplication))
 	register("POST "+api+"/management/grants", writePlatform(g, p.Applications.Grant))

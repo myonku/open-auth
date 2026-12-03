@@ -48,6 +48,7 @@ func TestConsoleRouteInventory(t *testing.T) {
 	for _, path := range []string{
 		"/account/requests?action=create", "/account/messages/" + id,
 		"/system/organizations?node=" + id, "/system/registrations?action=create",
+		"/system/registrations/" + id + "?view=directory", "/system/accounts/" + id + "?action=alias",
 		"/orgs/" + id + "/members?action=add", "/orgs/" + id + "/grants/" + id + "?action=grant",
 		"/account/requests/" + id + "?decision=withdraw",
 		"/orgs/" + id + "/approvals/" + id + "/target?decision=approve",

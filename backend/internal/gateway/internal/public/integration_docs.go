@@ -10,15 +10,15 @@ import (
 )
 
 const (
-	integrationPath = "/v1/public/integration"
+	integrationPath = "/v2/public/integration"
 	protocolPath    = integrationPath + "/protocol.md"
 	guidePath       = integrationPath + "/guide.md"
 	markdownType    = "text/markdown; charset=utf-8"
 )
 
 const integrationIndex = `{
-  "version": "v1",
-  "status": "draft",
+  "version": "v2",
+  "status": "published",
   "documents": [
     {"id": "protocol", "title": "业务应用接入协议", "path": "` + protocolPath + `", "content_type": "` + markdownType + `"},
     {"id": "guide", "title": "业务应用接入指南", "path": "` + guidePath + `", "content_type": "` + markdownType + `"}

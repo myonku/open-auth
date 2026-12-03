@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"open-auth/internal/authenticator"
@@ -17,11 +18,15 @@ import (
 
 func Register(mux *http.ServeMux, gate *access.Gate, apps *application.Service, budget time.Duration) {
 	register := func(method, path string, h http.HandlerFunc) {
-		mux.HandleFunc(method+" /v1/application"+path, httpx.WithRequest(budget, func(w http.ResponseWriter, r *http.Request) {
+		limit := apps.Limit
+		if strings.HasPrefix(path, "/directory/") {
+			limit = apps.LimitDirectory
+		}
+		mux.HandleFunc(method+" /v2/application"+path, httpx.WithRequest(budget, func(w http.ResponseWriter, r *http.Request) {
 			w = httpx.Audited(w, r, func(ctx context.Context, status int, code string) error {
 				return apps.AuditResponse(ctx, r.Pattern, status, code)
 			}, httpx.BusinessError)
-			if err := apps.Limit(r.Context(), httpx.Bearer(r)); err != nil {
+			if err := limit(r.Context(), httpx.Bearer(r)); err != nil {
 				httpx.BusinessError(w, err)
 				return
 			}
@@ -30,7 +35,6 @@ func Register(mux *http.ServeMux, gate *access.Gate, apps *application.Service, 
 	}
 	register("POST", "/admissions", func(w http.ResponseWriter, r *http.Request) { admit(gate, w, r) })
 	register("POST", "/admissions/renew", func(w http.ResponseWriter, r *http.Request) { renew(gate, w, r) })
-	register("POST", "/admissions/{ref}/renew", func(w http.ResponseWriter, r *http.Request) { renew(gate, w, r) })
 	register("POST", "/heartbeat", jsonCall(func(r *http.Request, in struct {
 		Instance string `json:"instance_name"`
 	}) (application.Heartbeat, error) {
@@ -92,6 +96,7 @@ func Register(mux *http.ServeMux, gate *access.Gate, apps *application.Service, 
 	}
 	register("PUT", "/branding/logo", writeLogo)
 	register("DELETE", "/branding/logo", writeLogo)
+	registerDirectory(register, apps)
 }
 
 func brandingReply(w http.ResponseWriter, out operation.Branding, err error) {
@@ -125,11 +130,12 @@ func admit(gate *access.Gate, w http.ResponseWriter, r *http.Request) {
 		Token   string `json:"access_token"`
 		Seconds uint32 `json:"ttl_seconds"`
 	}
-	if !httpx.ReadJSON(w, r, &request) {
+	keys := r.Header.Values("Idempotency-Key")
+	if len(keys) != 1 || !httpx.ReadJSON(w, r, &request) {
 		httpx.Error(w, http.StatusBadRequest, "INVALID_REQUEST")
 		return
 	}
-	result, err := gate.Admit(r.Context(), httpx.Bearer(r), request.Token, r.Header.Get("Idempotency-Key"), request.Seconds)
+	result, err := gate.Admit(r.Context(), httpx.Bearer(r), request.Token, keys[0], request.Seconds)
 	switch {
 	case errors.Is(err, access.ErrAppCredential):
 		httpx.Error(w, http.StatusUnauthorized, "APP_CREDENTIAL_INVALID")
@@ -148,8 +154,7 @@ func renew(gate *access.Gate, w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Reference string `json:"admission_ref"`
 	}
-	in.Reference = r.PathValue("ref")
-	if (in.Reference == "" && !httpx.ReadJSON(w, r, &in)) || (r.PathValue("ref") != "" && (r.ContentLength != 0 || r.URL.RawQuery != "")) {
+	if !httpx.ReadJSON(w, r, &in) {
 		httpx.Error(w, http.StatusBadRequest, "INVALID_REQUEST")
 		return
 	}

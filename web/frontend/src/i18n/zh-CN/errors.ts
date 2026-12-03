@@ -1,5 +1,6 @@
 export default {
   codes: {
+    ORGANIZATION_UNAVAILABLE: '该组织当前无法选择。请重新查找并选择组织。',
     SESSION_REQUIRED: '请重新登录后继续。',
     ACCESS_DENIED: '当前账号或履职范围无权执行此操作。',
     CONFLICT: '数据或申请状态已变化。请刷新后核对信息。',

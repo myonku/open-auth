@@ -79,6 +79,14 @@ func ActiveDuty(ctx context.Context, tx *sql.Tx, account, org uuid.UUID) (uuid.U
 	return id, err
 }
 
+func LockCandidate(ctx context.Context, tx *sql.Tx, id uuid.UUID) (Organization, uuid.UUID, error) {
+	o, base, err := Lock(ctx, tx, id, true)
+	if errors.Is(err, authenticator.ErrConflict) || errors.Is(err, authenticator.ErrMissing) {
+		err = authenticator.ErrOrganization
+	}
+	return o, base, err
+}
+
 func RequireDuty(ctx context.Context, tx *sql.Tx, a session.Actor, org uuid.UUID) (uuid.UUID, error) {
 	if a.System {
 		return uuid.Nil, nil

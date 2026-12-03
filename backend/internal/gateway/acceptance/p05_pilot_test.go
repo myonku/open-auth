@@ -49,7 +49,7 @@ func startP05Pilot(t *testing.T, f m3Fixture, key, name string, quick bool) *p05
 	origin := "http://" + strings.Replace(server.Listener.Addr().String(), "127.0.0.1", "localhost", 1)
 	p := &p05Pilot{origin: origin, op: f.s.origin, flows: map[string]pilotFlow{}, logins: map[string]access.Admission{}}
 	in := map[string]any{"base_id": f.owner.Base, "app_key": key, "name": name, "client_id": key, "audience": "api-" + key,
-		"redirect_uri": origin + "/callback", "ttl_seconds": 86400, "reason": "P05 independent relying party"}
+		"redirect_uri": origin + "/callback", "ttl_seconds": 86400, "directory_preset": "production", "reason": "P05 independent relying party"}
 	if quick {
 		in["launch_uri"] = origin + "/launch?pilot=1"
 	}
@@ -162,7 +162,7 @@ func (p *p05Pilot) callback(w http.ResponseWriter, r *http.Request) {
 func (p *p05Pilot) admit(ctx context.Context, token string) (access.Admission, bool) {
 	var admission access.Admission
 	data, _ := json.Marshal(map[string]any{"access_token": token, "ttl_seconds": 3600})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.op+"/v1/application/admissions", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.op+"/v2/application/admissions", bytes.NewReader(data))
 	if err != nil {
 		return admission, false
 	}
@@ -424,7 +424,7 @@ func TestP05QuickLogin(t *testing.T) {
 		requestJSON(t, f.admin, s.origin, http.MethodPost, "/v1/management/memberships", "", map[string]any{
 			"acting_org_id": f.owner.Base, "account_id": second.id, "membership_id": owner.Memberships[0].ID, "reason": "Withdraw eligibility after authorization",
 		}, nil, 200)
-		requestAdmission(t, s.origin, "/v1/application/admissions", first.app.AppCredential,
+		requestAdmission(t, s.origin, "/v2/application/admissions", first.app.AppCredential,
 			map[string]string{"access_token": token.AccessToken}, nil, 403)
 		// Restore the original RP transaction cookie to drive its still unexchanged callback.
 		pilotURL, _ := url.Parse(first.origin)

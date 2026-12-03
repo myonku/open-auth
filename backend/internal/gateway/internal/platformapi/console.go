@@ -46,13 +46,13 @@ func (g routes) registerConsoleQueries(register registerRoute) {
 		q := r.URL.Query()
 		org, err := httpx.QueryID(r, "acting_org_id")
 		actionable := q.Get("actionable")
-		if err != nil || !httpx.ValidForm(q, "acting_org_id", "cursor", "kind", "state", "actionable") ||
+		if err != nil || !httpx.ValidForm(q, "acting_org_id", "cursor", "kind", "state", "actionable", "q", "side") ||
 			(actionable != "" && actionable != "true") {
 			httpx.BusinessError(w, engine.ErrInput)
 			return
 		}
 		page, err := p.RequestPage(r.Context(), a, org, q.Get("cursor"), platform.RequestFilter{
-			Kind: q.Get("kind"), State: q.Get("state"), Actionable: actionable == "true",
+			Kind: q.Get("kind"), State: q.Get("state"), Actionable: actionable == "true", Search: q.Get("q"), Side: q.Get("side"),
 		})
 		reply(w, page, err, http.StatusOK)
 	}))

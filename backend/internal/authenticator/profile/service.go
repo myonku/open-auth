@@ -13,6 +13,7 @@ import (
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/delivery"
+	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/session"
 	"open-auth/internal/dbx"
@@ -168,7 +169,10 @@ func updateFields(ctx context.Context, tx *sql.Tx, op, id uuid.UUID, version uin
 		return err
 	}
 	if name != nil && *name != previous {
-		return publishDisplay(ctx, tx, op, id, *name)
+		if err := publishDisplay(ctx, tx, op, id, *name); err != nil {
+			return err
+		}
+		return directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: id})
 	}
 	return nil
 }

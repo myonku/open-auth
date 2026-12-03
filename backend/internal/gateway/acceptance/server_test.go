@@ -99,7 +99,11 @@ func startTestServer(t *testing.T, kid string, db *sql.DB) *testServer {
 func (s *testServer) rebuild(t *testing.T) {
 	t.Helper()
 	authority := account.Authority{DB: s.db}
-	e, err := engine.NewService(s.db, authority, s.settings, s.keys)
+	var loginAuthority engine.AccountAuthority = authority
+	if count(t, s.db, "SELECT baseline_version FROM schema_baseline WHERE singleton=1") < 9 {
+		loginAuthority = legacyLoginAuthority{authority}
+	}
+	e, err := engine.NewService(s.db, loginAuthority, s.settings, s.keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +114,26 @@ func (s *testServer) rebuild(t *testing.T) {
 		return e.CheckSigningReadiness(ctx) == nil && p.Sessions.CheckReady(ctx) == nil
 	})
 	s.routes.Store(&handler)
+}
+
+// Older migration fixtures were written before the shared identifier table.
+type legacyLoginAuthority struct{ account.Authority }
+
+func (a legacyLoginAuthority) FindLogin(ctx context.Context, name string) (uuid.UUID, error) {
+	var id uuid.UUID
+	err := a.DB.QueryRowContext(ctx, `SELECT id FROM account WHERE login_name=?`, name).Scan(&id)
+	return id, err
+}
+
+func (legacyLoginAuthority) CheckLogin(ctx context.Context, tx *sql.Tx, name string, id uuid.UUID) error {
+	var current string
+	if err := tx.QueryRowContext(ctx, `SELECT login_name FROM account WHERE id=?`, id[:]).Scan(&current); err != nil {
+		return err
+	}
+	if current != name {
+		return engine.ErrGrant
+	}
+	return nil
 }
 
 func testSecret(size int) string {
@@ -153,6 +177,19 @@ func testDatabase(t *testing.T) *sql.DB {
 const m3Migration = "014_application_delivery.sql"
 const p02Migration = "015_acceptance_recovery.sql"
 const p03Migration = "016_cross_base_accounts.sql"
+
+func applyMigration(t *testing.T, db *sql.DB, name string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "schemas", "mysql", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range strings.Split(string(data), ";") {
+		if strings.TrimSpace(query) != "" {
+			sqlExec(t, db, query)
+		}
+	}
+}
 
 func databaseAtBaseline(t *testing.T, stopBefore string) *sql.DB {
 	t.Helper()
@@ -344,6 +381,9 @@ func requestAdmission(t *testing.T, origin, path, credential string, in, out any
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+credential)
+	if strings.HasSuffix(path, "/admissions") {
+		req.Header.Set("Idempotency-Key", uuid.NewString())
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

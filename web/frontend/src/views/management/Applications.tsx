@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import AddRounded from '@mui/icons-material/AddRounded';
 import AppsRounded from '@mui/icons-material/AppsRounded';
 import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded';
@@ -8,6 +8,7 @@ import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import LinkText from '@mui/material/Link';
+import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
@@ -17,7 +18,7 @@ import { TreeItem, treeItemClasses } from '@mui/x-tree-view/TreeItem';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { get } from '../../api/client';
-import { EMPTY_ID, scoped, type Application, type Delivery, type DirectoryPage, type Organization, type Result, type Source } from '../../api/management';
+import { directoryPresets, EMPTY_ID, scoped, type Application, type ApplicationDirectoryPolicy, type Delivery, type DirectoryPage, type Organization, type Result, type Source } from '../../api/management';
 import CursorControls from '../../components/common/CursorControls';
 import { Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
@@ -29,12 +30,14 @@ import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
 import Field from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
+import OrganizationSelect, { organizationCandidates } from '../../components/forms/OrganizationSelect';
 import { noneOrId, option, NoteField } from '../../components/forms/managementFields';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useResource } from '../../hooks/useResource';
 import { useCursorPage } from '../../hooks/useCursorPage';
 import { useWorkspace } from '../../router/workspaceContext';
 import ApplicationLifecycle from './ApplicationLifecycle';
+import DirectoryPolicyPanel from './ApplicationDirectoryPolicy';
 import GrantForm from './GrantForm';
 
 const emptyApplications: Application[] = [];
@@ -68,6 +71,11 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
   const creating = kind === 'system' && params.get('action') === 'create';
   const [base, setBase] = useState('');
   const [state, setState] = useState('');
+  const [preset, setPreset] = useState('');
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!creating) setPreset('');
+  }, [creating]);
   const query = useResource<Application[]>(kind === 'organization' ? scoped('registrations', actingOrgId) : null);
   const page = useCursorPage<Application>(kind === 'system' && !creating
     ? '/management/registrations/page?' + new URLSearchParams({ base_id: base, state }) : null);
@@ -78,18 +86,21 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
   if (creating) return (
     <RecordPage title={t('applications.register.title')} parent={{ title, path: listPath }} onRefresh={refresh}>
       <OperationContent onClose={() => void navigate(listPath, { replace: true })}>
-        {(finish) => <Resource query={directory} loadingShape="fields">{(organizations) => {
-          const bases = organizations.filter((org) => org.state === 'active');
-          if (!bases.length) return <Alert severity="info">{t('applications.register.noBase')}</Alert>;
-          return (
-            <MutationForm endpoint="/management/registrations" action={t('applications.register.submit')} lookupReceipt
-              onConflict={refresh} onSuccess={finish} fields={(data) => ({
+        {(finish) => (
+            <MutationForm endpoint="/management/registrations" action={t('applications.register.submit')} lookupReceipt disabled={!preset}
+              onConflict={() => { setRevision((value) => value + 1); refresh(); }} onSuccess={finish} fields={(data) => ({
                 base_id: noneOrId(data, 'base'), app_key: text(data, 'key'), name: text(data, 'name'),
                 client_id: text(data, 'client'), audience: text(data, 'audience'), redirect_uri: text(data, 'redirect'),
                 launch_uri: text(data, 'launch').trim() || null,
+                directory_preset: preset,
                 ttl_seconds: Number(text(data, 'ttl')), reason: text(data, 'reason'),
               })}>
-              <Field label={label('base')} name="base" select defaultValue="" required>{bases.map((base) => option(base.id, base.name))}</Field>
+              <OrganizationSelect key={revision} label={label('base')} name="base" required path={organizationCandidates('register_application')} />
+              <Field label={t('applications.directory.preset')} name="preset" select required value={preset}
+                onChange={(event) => setPreset(event.target.value)} slotProps={{ select: { displayEmpty: true } }}>
+                <MenuItem value="" disabled>{t('applications.directory.selectPreset')}</MenuItem>
+                {directoryPresets.map((value) => option(value, t(`applications.directory.${value}`)))}
+              </Field>
               <Field label={t('applications.fields.key')} name="key" required />
               <Field label={t('applications.fields.displayName')} name="name" required />
               <Field label={t('applications.fields.clientId')} name="client" required />
@@ -101,8 +112,7 @@ function ApplicationDirectory({ listPath }: { listPath: string }) {
                 slotProps={{ htmlInput: { min: 1, max: 4294967295 } }} />
               <NoteField />
             </MutationForm>
-          );
-        }}</Resource>}
+        )}
       </OperationContent>
     </RecordPage>
   );
@@ -169,19 +179,22 @@ function ApplicationRecord({ id, listPath, sourceId }: { id: string; listPath: s
   const record = { title: app?.name ?? t('applications.details'), path: listPath + '/' + id };
   const view = params.get('view');
   const granting = !system && params.get('action') === 'grant';
-  const section = system && (view === 'settings' || view === 'lifecycle' || view === 'delivery') ? view : null;
+  const section = system && (view === 'settings' || view === 'lifecycle' || view === 'delivery' || view === 'directory') ? view : null;
   const showSources = !system || view === 'sources';
   const sources = useResource<Source[]>(app && !sourceId && showSources
     ? scoped('registrations/' + id + '/sources', workspace.actingOrgId) : null);
   const delivery = useResource<Delivery>(app && !sourceId && (section === 'lifecycle' || section === 'delivery')
     ? '/management/registrations/' + id + '/delivery' : null);
-  const refresh = () => { query.reload(); sources.reload(); delivery.reload(); };
+  const directory = useResource<ApplicationDirectoryPolicy>(app && section === 'directory'
+    ? '/management/registrations/' + id + '/directory' : null);
+  const refresh = () => { query.reload(); sources.reload(); delivery.reload(); directory.reload(); };
   const sourcesPath = system ? recordPath(record.path, { view: 'sources' }) : record.path;
   const tabs = [
     { value: 'overview', title: t('workspace.registrationOverview'), to: record.path },
     { value: 'settings', title: t('workspace.registrationSettings'), to: recordPath(record.path, { view: 'settings' }) },
     { value: 'lifecycle', title: t('workspace.registrationOperations'), to: recordPath(record.path, { view: 'lifecycle' }) },
     { value: 'delivery', title: t('applications.lifecycle.delivery'), to: recordPath(record.path, { view: 'delivery' }) },
+    { value: 'directory', title: t('applications.directory.title'), to: recordPath(record.path, { view: 'directory' }) },
     { value: 'sources', title: t('applications.sources.label'), to: sourcesPath },
   ];
 
@@ -211,7 +224,8 @@ function ApplicationRecord({ id, listPath, sourceId }: { id: string; listPath: s
             aria-label={t('workspace.registrationSections')} sx={{ minWidth: 0, borderBottom: 1, borderColor: 'divider' }}>
             {tabs.map((tab) => <Tab key={tab.value} component={Link} to={tab.to} value={tab.value} label={tab.title} />)}
           </Tabs>}
-          {section ? <ApplicationLifecycle key={section} application={app} section={section} delivery={delivery} onReload={refresh} /> : (
+          {section === 'directory' ? <DirectoryPolicyPanel application={app} query={directory} onSaved={refresh} /> : section ?
+            <ApplicationLifecycle key={section} application={app} section={section} delivery={delivery} onReload={refresh} /> : (
             <>
               {view !== 'sources' && <RecordFields fields={[
                 { label: label('base'), value: app.base_name ?? app.base_id },

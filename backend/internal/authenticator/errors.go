@@ -18,4 +18,5 @@ var (
 	ErrReconcile     = errors.New("RECONCILE_REQUIRED")
 	ErrStaleEpoch    = errors.New("STALE_EPOCH")
 	ErrPrecondition  = errors.New("PRECONDITION_FAILED")
+	ErrOrganization  = errors.New("ORGANIZATION_UNAVAILABLE")
 )

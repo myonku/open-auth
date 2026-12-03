@@ -16,6 +16,7 @@ import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { documents, integrationPath, type IntegrationDirectory } from '../../api/integration';
+import { getJSON } from '../../api/client';
 import { Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
 import Section from '../../components/common/Section';
@@ -25,7 +26,7 @@ const steps = ['register', 'singleSignOn', 'admission'] as const;
 
 export default function Onboarding() {
   const { t } = useTranslation(['public', 'navigation']);
-  const directory = useResource<IntegrationDirectory>(integrationPath);
+  const directory = useResource<IntegrationDirectory>(integrationPath, getJSON);
   const title = t('navigation:pages.onboarding');
 
   return (
@@ -44,7 +45,7 @@ export default function Onboarding() {
         <Section title={t('onboarding.documents.title')}>
           <Resource query={directory} loadingShape="fields">{(data) => {
             const entries = Object.values(documents).flatMap((document) => {
-              const match = data.documents.find((entry) => entry.path === '/v1' + document.path);
+              const match = data.documents.find((entry) => entry.path === document.path);
               return match ? [{ ...document, title: match.title }] : [];
             });
             return (

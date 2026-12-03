@@ -18,13 +18,15 @@ func TestP05UpgradeBaseline6(t *testing.T) {
 	db := databaseAtBaseline(t, messages)
 	s := startTestServer(t, "upgrade-p05", db)
 	password := testSecret(24)
-	if err := s.platform.Sessions.Initialize(t.Context(), 1, "baseline-six-admin", password); err != nil {
+	if err := s.platform.Sessions.Initialize(t.Context(), 1, "baseline-six-admin", "", password); err != nil {
 		t.Fatal(err)
 	}
 	admin := newBrowser(t)
 	loginBrowser(t, admin, s.origin, "baseline-six-admin", password, nil)
-	var before platform.Me
-	requestJSON(t, admin, s.origin, http.MethodGet, "/v1/management/me", "", nil, &before, 200)
+	before, err := s.platform.Sessions.Authenticate(t.Context(), browserCookie(admin, s.origin, "open_auth_management"), "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	base, person, reg, stream, request := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	sqlExec(t, db, "INSERT INTO organization (id,kind,name,state) VALUES (?,'base','Existing Base','active')", base[:])
 	sqlExec(t, db, `INSERT INTO account (id,kind,login_name,display_name,state,version,created_at)
@@ -70,10 +72,12 @@ func TestP05UpgradeBaseline6(t *testing.T) {
 		count(t, db, "SELECT COUNT(*) FROM platform_notification_event") != 0 {
 		t.Fatal("P05 migration changed baseline facts or fabricated historical messages")
 	}
+	applyMigration(t, db, "019_login_identifiers.sql")
 	s.rebuild(t)
 	var after platform.Me
 	requestJSON(t, admin, s.origin, http.MethodGet, "/v1/management/me", "", nil, &after, 200)
-	if after.ID != before.ID || after.NavigationScope != before.NavigationScope {
+	current, err := s.platform.Sessions.Authenticate(t.Context(), browserCookie(admin, s.origin, "open_auth_management"), "", false)
+	if err != nil || after.ID != before.ID || current.Session != before.Session {
 		t.Fatal("existing management session did not survive the forward migration")
 	}
 	var approvals platform.Page[platform.RequestView]

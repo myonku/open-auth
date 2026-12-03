@@ -29,7 +29,7 @@ func configurePlatform(ctx context.Context, p *session.Service) error {
 		return errors.New("OPEN_AUTH_ADMIN_PASSWORD is required")
 	}
 	defer clear(data)
-	if err := p.Initialize(ctx, version, os.Getenv("OPEN_AUTH_ADMIN_LOGIN"), string(data)); err != nil {
+	if err := p.Initialize(ctx, version, os.Getenv("OPEN_AUTH_ADMIN_LOGIN"), os.Getenv("OPEN_AUTH_ADMIN_ALIAS"), string(data)); err != nil {
 		return fmt.Errorf("administrator initialization or recovery refused: %w", safeInitializationError(err))
 	}
 	return p.CheckReady(ctx)

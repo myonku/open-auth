@@ -17,7 +17,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { scoped, type Approval, type DutySummary, type Organization, type OrganizationDetail, type Result } from '../../api/management';
+import { scoped, type Approval, type DutySummary, type OrganizationDetail, type Result } from '../../api/management';
 import { Resource } from '../../components/common/Feedback';
 import OrganizationChildren from '../../components/common/OrganizationChildren';
 import RecordPage, { RecordActionButtons, RecordFields, RecordMissing, recordPath } from '../../components/common/RecordPage';
@@ -35,7 +35,6 @@ import { ChangeDuty, CreateOrganization, EditOrganization } from './Organization
 import SystemOrganizationTree from './SystemOrganizationTree';
 
 const directoryPath = '/system/organizations';
-const empty: Organization[] = [];
 
 export default function Organizations() {
   const { orgId, childOrgId } = useParams();
@@ -50,13 +49,11 @@ function OrganizationDirectory() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const creating = params.get('action') === 'create';
-  const query = useResource<Organization[]>(creating ? '/management/directory' : null);
   const title = t('navigation:pages.organizations');
   if (creating) return (
-    <RecordPage title={t('organizations.actions.createOrganization')} parent={{ title, path: directoryPath }} onRefresh={query.reload}>
-      <OperationContent onSaved={query.reload} onClose={() => void navigate(directoryPath, { replace: true })}>
-        {(finish) => <Resource query={query} loadingShape="fields">{(data) => <CreateOrganization organizations={data}
-          onSuccess={finish} onConflict={query.reload} />}</Resource>}
+    <RecordPage title={t('organizations.actions.createOrganization')} parent={{ title, path: directoryPath }}>
+      <OperationContent onClose={() => void navigate(directoryPath, { replace: true })}>
+        {(finish) => <CreateOrganization onSuccess={finish} />}
       </OperationContent>
     </RecordPage>
   );
@@ -112,7 +109,7 @@ function OrganizationRecord({ target, child }: { target: string; child: boolean 
         if (action === 'duty' && child && allowed && row.state === 'active') return <ChildDuty key={revision} target={target} path={path} edit />;
         if (action !== 'create' || !canCreate) return <RecordMissing />;
         return <OperationContent onSaved={refresh} onClose={() => void navigate(path, { replace: true })}>
-          {(onSuccess) => <CreateOrganization parent={row} organizations={empty} onSuccess={onSuccess} onConflict={refresh} />}
+          {(onSuccess) => <CreateOrganization parent={row} onSuccess={onSuccess} onConflict={refresh} />}
         </OperationContent>;
       }}</Resource>
     </RecordPage>

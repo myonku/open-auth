@@ -6,7 +6,7 @@ import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { EMPTY_ID, scoped, type Application, type Member, type Result, type Source } from '../../api/management';
 import { Resource } from '../../components/common/Feedback';
-import OrganizationTree from '../../components/common/OrganizationTree';
+import OrganizationSelect, { organizationCandidates } from '../../components/forms/OrganizationSelect';
 import Field from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
 import { noneOrId, option, NoteField } from '../../components/forms/managementFields';
@@ -23,7 +23,9 @@ export default function GrantForm({ application, upstream, onSuccess, onConflict
   const label = useDomainLabel();
   const { actingOrgId } = useWorkspace();
   const [kind, setKind] = useState('org_use');
-  const [target, setTarget] = useState<{ id: string; name: string }>();
+  const [target, setTarget] = useState('');
+  const [source, setSource] = useState('');
+  const [revision, setRevision] = useState(0);
   const [member, setMember] = useState('');
   const search = useTextFilter(160);
   const personal = kind === 'member_use';
@@ -32,18 +34,19 @@ export default function GrantForm({ application, upstream, onSuccess, onConflict
 
   return (
     <MutationForm endpoint="/management/grants" action={t('applications.sources.grant')} lookupReceipt
-      disabled={!upstream.length || (personal ? !selectedMember || members.loading || search.pending : !target)}
-      onSuccess={onSuccess} onConflict={onConflict} fields={(data) => ({
+      disabled={!source || (personal ? !selectedMember || members.loading || search.pending : !target)}
+      onSuccess={onSuccess} onConflict={() => { setTarget(''); setRevision((value) => value + 1); onConflict(); }} fields={(data) => ({
         acting_org_id: actingOrgId, registration_id: application.id, upstream_id: noneOrId(data, 'upstream'),
-        target_org_id: personal ? actingOrgId : target?.id ?? EMPTY_ID, membership_id: personal ? member : EMPTY_ID,
+        target_org_id: personal ? actingOrgId : target || EMPTY_ID, membership_id: personal ? member : EMPTY_ID,
         kind, reason: text(data, 'reason'),
       })}>
       <Typography>{application.name}</Typography>
-      <Field label={t('applications.sources.upstream')} name="upstream" select required defaultValue="">
+      <Field label={t('applications.sources.upstream')} name="upstream" select required value={source}
+        onChange={(event) => { setSource(event.target.value); setTarget(''); }}>
         {upstream.map((source) => option(source.id,
           t('applications.sources.sourceSummary', { organization: source.organization, right: label(source.kind) }) + ' · ' + source.id.slice(0, 8)))}
       </Field>
-      <Field label={t('applications.sources.grantKind')} select value={kind} onChange={(event) => setKind(event.target.value)}>
+      <Field label={t('applications.sources.grantKind')} select value={kind} onChange={(event) => { setKind(event.target.value); setTarget(''); }}>
         {['org_use', 'member_use', 'distribution'].map((type) => option(type, label(type)))}
       </Field>
       {personal ? (
@@ -69,12 +72,9 @@ export default function GrantForm({ application, upstream, onSuccess, onConflict
             </>
           ) : <Alert severity="info">{t('account.roster.empty')}</Alert>}</Resource>
         </Stack>
-      ) : (
-        <Stack spacing={1}>
-          <Typography>{t('fields.targetOrganization')}{target ? ' · ' + target.name : ''}</Typography>
-          <OrganizationTree root={actingOrgId} selected={target?.id} onSelect={(id, name) => setTarget({ id, name })} />
-        </Stack>
-      )}
+      ) : source && <OrganizationSelect key={source + ':' + revision} label={t('fields.targetOrganization')} required
+        path={organizationCandidates('grant_branch', { acting_org_id: actingOrgId, registration_id: application.id, upstream_id: source })}
+        onSelect={(option) => setTarget(option?.id ?? '')} />}
       <NoteField />
     </MutationForm>
   );

@@ -80,16 +80,42 @@ func TestCrossBaseAccountAcrossRegistrations(t *testing.T) {
 	if beforeA.Subject != beforeB.Subject || beforeA.RegistrationID == beforeB.RegistrationID {
 		t.Fatal("the same account must be admitted independently by both applications")
 	}
-	res, err := browser.Get(s.origin + "/platform/login")
+	existingSSO := browserCookie(browser, s.origin, "open_auth_sso")
+	for _, path := range []string{"/platform/login", "/login"} {
+		res, err := browser.Get(s.origin + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertStatus(t, res, 303)
+		start, err := res.Location()
+		res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err = browser.Get(start.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertStatus(t, res, 200)
+		res.Body.Close()
+		if browserCookie(browser, s.origin, "open_auth_interaction") == "" ||
+			browserCookie(browser, s.origin, "open_auth_sso") != existingSSO {
+			t.Fatalf("%s must offer credential entry and preserve the business SSO cookie", path)
+		}
+	}
+	interaction := browserCookie(browser, s.origin, "open_auth_interaction")
+	res, err := browser.PostForm(s.origin+"/oidc/login", url.Values{
+		"username": {created.Login}, "password": {password}, "interaction": {interaction},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertStatus(t, res, 303)
-	start, err := res.Location()
+	callback, err := res.Location()
+	res.Body.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
-	callback := authorizeApplication(t, browser, s.origin, start.String(), created.Login, "")
 	res, err = browser.Get(callback.String())
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +271,7 @@ func TestP03UpgradeBaseline5(t *testing.T) {
 	db := databaseAtBaseline(t, p03Migration)
 	s := startTestServer(t, "upgrade-p03", db)
 	adminPassword := testSecret(24)
-	if err := s.platform.Sessions.Initialize(t.Context(), 1, "legacy-admin", adminPassword); err != nil {
+	if err := s.platform.Sessions.Initialize(t.Context(), 1, "legacy-admin", "", adminPassword); err != nil {
 		t.Fatal(err)
 	}
 	if count(t, db, "SELECT baseline_version FROM schema_baseline WHERE singleton=1") != 5 {

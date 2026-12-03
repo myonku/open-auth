@@ -29,8 +29,9 @@ const dynamic: [RegExp, QueryRules][] = [
   [/^\/(orgs|system\/organizations)\/[^/]+\/members$/, { action: ['create', 'add'] }],
   [/^\/(orgs|system\/organizations)\/[^/]+\/duties$/, { action: ['change'] }],
   [/^\/orgs\/[^/]+\/grants\/[^/]+$/, { action: ['grant'] }],
-  [/^\/(orgs\/[^/]+\/members|system\/accounts|system\/organizations\/[^/]+\/members)\/[^/]+$/, { action: memberActions }],
-  [/^\/system\/registrations\/[^/]+$/, { view: ['settings', 'lifecycle', 'delivery', 'sources'] }],
+  [/^\/(orgs\/[^/]+\/members|system\/organizations\/[^/]+\/members)\/[^/]+$/, { action: memberActions }],
+  [/^\/system\/accounts\/[^/]+$/, { action: [...memberActions, 'alias'] }],
+  [/^\/system\/registrations\/[^/]+$/, { view: ['settings', 'lifecycle', 'delivery', 'directory', 'sources'] }],
   [/^\/(orgs\/[^/]+\/grants|system\/registrations)\/[^/]+\/sources\/[^/]+$/, { action: ['revoke'] }],
 ];
 

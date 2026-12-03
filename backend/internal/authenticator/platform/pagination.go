@@ -66,7 +66,7 @@ func (p *Service) MemberPage(ctx context.Context, a session.Actor, org uuid.UUID
 	if err != nil {
 		return page, err
 	}
-	rows, err := members(ctx, tx, a, org, anchor.After, filter, uuid.Nil)
+	rows, err := members(ctx, tx, a, org, anchor.After, filter, uuid.Nil, !export)
 	if err != nil {
 		return page, err
 	}
@@ -121,15 +121,24 @@ func (p *Service) sealPageCursor(scope string, anchor pageCursor) (string, error
 	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-func members(ctx context.Context, tx *sql.Tx, a session.Actor, org, after uuid.UUID, filter MemberFilter, exact uuid.UUID) ([]Member, error) {
+func members(ctx context.Context, tx *sql.Tx, a session.Actor, org, after uuid.UUID, filter MemberFilter, exact uuid.UUID, contacts bool) ([]Member, error) {
 	id := dbx.NullableID(exact)
-	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,m.id,a.kind FROM account a
-		LEFT JOIN membership m ON m.account_id=a.id AND m.org_id=? AND m.live_slot=1
+	projection := "'', '', ''"
+	joins := `LEFT JOIN login_identifier i ON i.account_id=a.id AND i.active_slot=2`
+	if contacts {
+		projection = `COALESCE(i.name,''),COALESCE(a.phone,''),COALESCE(e.display_email,'')`
+		joins += ` LEFT JOIN email_claim e ON e.bound_account_id=a.id`
+	} else if exact != uuid.Nil && a.System && org == uuid.Nil {
+		projection = `IF(a.kind='cross_base',COALESCE(i.name,''),''),'',''`
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,m.id,a.kind,`+projection+` FROM account a
+		LEFT JOIN membership m ON m.account_id=a.id AND m.org_id=? AND m.live_slot=1 `+joins+`
 		WHERE a.id>? AND ((? AND ?=0x00000000000000000000000000000000) OR m.id IS NOT NULL)
-		AND (? IS NULL OR a.id=?) AND (?='' OR LOCATE(?,a.display_name)>0 OR LOCATE(LOWER(?),a.login_name)>0 OR BIN_TO_UUID(a.id)=LOWER(?))
+		AND (? IS NULL OR a.id=?) AND (?='' OR LOCATE(?,a.display_name)>0 OR LOCATE(LOWER(?),a.login_name)>0
+			OR LOCATE(LOWER(?),i.name)>0 OR BIN_TO_UUID(a.id)=LOWER(?))
 		AND (?='' OR a.state=?) AND (?='' OR a.frozen=(?='true')) AND (?='' OR a.kind=?)
 		ORDER BY a.id LIMIT ?`, org[:], after[:], a.System, org[:], id, id,
-		filter.Search, filter.Search, filter.Search, filter.Search, filter.State, filter.State, filter.Frozen, filter.Frozen, filter.Kind, filter.Kind, pageSize+1)
+		filter.Search, filter.Search, filter.Search, filter.Search, filter.Search, filter.State, filter.State, filter.Frozen, filter.Frozen, filter.Kind, filter.Kind, pageSize+1)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +146,7 @@ func members(ctx context.Context, tx *sql.Tx, a session.Actor, org, after uuid.U
 	out := []Member{}
 	for rows.Next() {
 		var m Member
-		if err := rows.Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Membership, &m.Kind); err != nil {
+		if err := rows.Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Membership, &m.Kind, &m.Alias, &m.Phone, &m.Email); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

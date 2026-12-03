@@ -36,7 +36,7 @@ func TestPublicIntegrationDocs(t *testing.T) {
 	if err := json.Unmarshal(index.Body.Bytes(), &manifest); err != nil {
 		t.Fatalf("invalid integration index: %v", err)
 	}
-	if manifest.Version != "v1" || manifest.Status != "draft" || len(manifest.Documents) != 2 {
+	if manifest.Version != "v2" || manifest.Status != "published" || len(manifest.Documents) != 2 {
 		t.Fatalf("unexpected integration manifest: %+v", manifest)
 	}
 

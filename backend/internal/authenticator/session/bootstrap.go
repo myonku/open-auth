@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/config"
 	"open-auth/internal/config/secret"
 	"open-auth/internal/dbx"
@@ -31,8 +32,12 @@ func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, cipher secret.
 
 var loginName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-func (p *Service) Initialize(ctx context.Context, version uint64, login, password string) error {
+func (p *Service) Initialize(ctx context.Context, version uint64, login, alias, password string) error {
 	if version == 0 || !loginName.MatchString(login) || len(p.clientSecret) < 32 {
+		return engine.ErrInput
+	}
+	alias, err := account.NormalizeAlias(alias)
+	if err != nil || alias == login {
 		return engine.ErrInput
 	}
 	prepared, err := p.engine.PreparePassword(ctx, password)
@@ -50,7 +55,11 @@ func (p *Service) Initialize(ctx context.Context, version uint64, login, passwor
 	if err := tx.QueryRowContext(ctx, "SELECT generation FROM recovery_state WHERE singleton=1 FOR UPDATE").Scan(&generation); err != nil {
 		return err
 	}
-	adminConfig, err := json.Marshal([]string{login, password})
+	configParts := []string{login, password}
+	if alias != "" {
+		configParts = append(configParts, alias)
+	}
+	adminConfig, err := json.Marshal(configParts)
 	if err != nil {
 		return err
 	}
@@ -77,7 +86,7 @@ func (p *Service) Initialize(ctx context.Context, version uint64, login, passwor
 		id = uuid.New()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO account (id,login_name,display_name,state,created_at)
 			VALUES (?,?,'系统管理员','active',UTC_TIMESTAMP(6))`, id[:], login); err != nil {
-			return err
+			return operation.DomainError(err)
 		}
 		if err := p.engine.ProvisionSubject(ctx, tx, id); err != nil {
 			return err
@@ -101,11 +110,19 @@ func (p *Service) Initialize(ctx context.Context, version uint64, login, passwor
 		if prev == version {
 			return tx.Commit()
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE account SET login_name=? WHERE id=?", login, id[:]); err != nil {
+		if err := account.SetAlias(ctx, tx, id, ""); err != nil {
 			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE account SET login_name=? WHERE id=?", login, id[:]); err != nil {
+			return operation.DomainError(err)
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE system_admin SET config_version=?,config_digest=? WHERE singleton=1", version, cfg.Digest[:]); err != nil {
 			return err
+		}
+	}
+	if alias != "" {
+		if err := account.SetAlias(ctx, tx, id, alias); err != nil {
+			return operation.DomainError(err)
 		}
 	}
 	if err := p.engine.SetPassword(ctx, tx, id, prepared); err != nil {

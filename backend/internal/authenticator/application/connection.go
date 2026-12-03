@@ -34,10 +34,14 @@ func (p *Service) AuditResponse(ctx context.Context, action string, status int, 
 }
 
 func lockRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID) (registration, error) {
+	return readRegistration(ctx, tx, id, " FOR UPDATE")
+}
+
+func readRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID, lock string) (registration, error) {
 	r := registration{id: id}
 	err := tx.QueryRowContext(ctx, `SELECT base_id,state,name,version,credential_version,branding_version,ttl_seconds,
 		COALESCE(fingerprint_version,0),credential_digest,credential_expires_at,close_at,sync_display_name
-		FROM app_registration WHERE id=? FOR UPDATE`, id[:]).Scan(&r.base, &r.state, &r.name, &r.version,
+		FROM app_registration WHERE id=?`+lock, id[:]).Scan(&r.base, &r.state, &r.name, &r.version,
 		&r.credentialVersion, &r.brandingVersion, &r.ttl, &r.fingerprint, &r.digest, &r.expires, &r.closeAt, &r.syncDisplay)
 	r.now = time.Now().UTC().Truncate(time.Microsecond)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -52,6 +56,11 @@ func lockRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID) (registrati
 
 func (r registration) due() bool {
 	return r.closeAt.Valid && !r.closeAt.Time.After(r.now)
+}
+
+func (p *Service) validCredential(r registration, raw string) bool {
+	return p.keys.Matches(r.fingerprint, r.digest, "application-credential", raw) &&
+		(r.state == "active" || r.state == "paused") && r.expires.Valid && r.expires.Time.After(r.now) && !r.due()
 }
 
 type credentialLookup interface {
@@ -106,8 +115,7 @@ func (p *Service) authenticate(ctx context.Context, tx *sql.Tx, raw string) (reg
 	if err != nil {
 		return r, err
 	}
-	if r.fingerprint != match.Version || !p.keys.Matches(r.fingerprint, r.digest, "application-credential", raw) ||
-		(r.state != "active" && r.state != "paused") || !r.expires.Valid || !r.expires.Time.After(r.now) || r.due() {
+	if r.fingerprint != match.Version || !p.validCredential(r, raw) {
 		return r, authenticator.ErrAppCredential
 	}
 	return r, nil
@@ -176,6 +184,14 @@ func (p *Service) auditApplicationError(ctx context.Context, id uuid.UUID, actio
 }
 
 func (p *Service) Limit(ctx context.Context, raw string) error {
+	return p.limit(ctx, raw, "application-http", 240)
+}
+
+func (p *Service) LimitDirectory(ctx context.Context, raw string) error {
+	return p.limit(ctx, raw, "directory-http", 120)
+}
+
+func (p *Service) limit(ctx context.Context, raw, purpose string, limit int) error {
 	match, err := findCredential(ctx, p.db, p.keys, raw)
 	if errors.Is(err, authenticator.ErrAppCredential) {
 		return nil // Authentication and its denial audit belong to the use case.
@@ -183,23 +199,22 @@ func (p *Service) Limit(ctx context.Context, raw string) error {
 	if err != nil {
 		return err
 	}
-	const limit = 240
 	start := time.Now().UTC().Truncate(10 * time.Second)
-	bucket := p.keys.Make("application-http", match.Registration.String())
+	bucket := p.keys.Make(purpose, match.Registration.String())
 	tx, err := dbx.Begin(ctx, p.db)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO rate_limit_bucket (purpose,fingerprint_version,bucket_digest,window_start,expires_at,attempts)
-		VALUES ('application-http',?,?,?,?,1) ON DUPLICATE KEY UPDATE attempts=IF(window_start>=?,LEAST(attempts+1,?),1),
+		VALUES (?,?,?,?,?,1) ON DUPLICATE KEY UPDATE attempts=IF(window_start>=?,LEAST(attempts+1,?),1),
 		window_start=GREATEST(window_start,?),expires_at=GREATEST(expires_at,?)`,
-		bucket.Version, bucket.Digest[:], start, start.Add(10*time.Second), start, limit+1, start, start.Add(10*time.Second)); err != nil {
+		purpose, bucket.Version, bucket.Digest[:], start, start.Add(10*time.Second), start, limit+1, start, start.Add(10*time.Second)); err != nil {
 		return err
 	}
 	var attempts int
-	err = tx.QueryRowContext(ctx, `SELECT attempts FROM rate_limit_bucket WHERE purpose='application-http'
-		AND fingerprint_version=? AND bucket_digest=?`, bucket.Version, bucket.Digest[:]).Scan(&attempts)
+	err = tx.QueryRowContext(ctx, `SELECT attempts FROM rate_limit_bucket WHERE purpose=?
+		AND fingerprint_version=? AND bucket_digest=?`, purpose, bucket.Version, bucket.Digest[:]).Scan(&attempts)
 	if err != nil {
 		return err
 	}
@@ -207,7 +222,11 @@ func (p *Service) Limit(ctx context.Context, raw string) error {
 		return err
 	}
 	if attempts > limit {
-		return p.auditApplicationError(ctx, match.Registration, "application_rate_limit", engine.ErrRateLimit)
+		action := "application_rate_limit"
+		if purpose == "directory-http" {
+			action = "directory_rate_limit"
+		}
+		return p.auditApplicationError(ctx, match.Registration, action, engine.ErrRateLimit)
 	}
 	return nil
 }

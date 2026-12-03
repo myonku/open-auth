@@ -125,7 +125,7 @@ func (p *Service) MemberDetail(ctx context.Context, a session.Actor, org, id uui
 	if err := checkAuditScope(ctx, tx, a, org); err != nil {
 		return out, err
 	}
-	members, err := members(ctx, tx, a, org, uuid.Nil, MemberFilter{}, id)
+	members, err := members(ctx, tx, a, org, uuid.Nil, MemberFilter{}, id, false)
 	if err != nil {
 		return out, err
 	}

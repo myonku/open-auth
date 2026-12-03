@@ -12,7 +12,6 @@ import (
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/application"
 	"open-auth/internal/authenticator/operation"
-	"open-auth/internal/config/secret"
 	"open-auth/internal/dbx"
 	"open-auth/internal/engine"
 )
@@ -37,7 +36,7 @@ func (g *Gate) UserInfo(ctx context.Context, access string) (string, error) {
 }
 
 func (g *Gate) Admit(ctx context.Context, credential, access, key string, seconds uint32) (Admission, error) {
-	if (key != "" && !operation.ValidKey(key)) || seconds > 43200 {
+	if !operation.ValidKey(key) || seconds > 43200 {
 		return Admission{}, engine.ErrInput
 	}
 	if seconds == 0 {
@@ -132,26 +131,19 @@ func (g *Gate) createAdmission(ctx context.Context, tx *sql.Tx, b engine.Binding
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	result := Admission{Issuer: b.Issuer, Subject: b.Subject, RegistrationID: b.RegistrationID.String(),
 		StreamEpoch: p.stream.String(), Sequence: p.sequence, ConfirmedAt: now, ExpiresAt: now.Add(time.Duration(seconds) * time.Second)}
-	var idemKey, requestHash any
-	if key != "" {
-		hash := sha256.Sum256([]byte(issuance.String() + "/" + strconv.FormatUint(uint64(seconds), 10)))
-		prior, found, err := g.priorAdmission(ctx, tx, b, p, key, hash)
-		if err != nil || found {
-			return prior, err
-		}
-		idemKey, requestHash = key, hash[:]
+	hash := sha256.Sum256([]byte(issuance.String() + "/" + strconv.FormatUint(uint64(seconds), 10)))
+	prior, found, err := g.priorAdmission(ctx, tx, b, p, key, hash)
+	if err != nil || found {
+		return prior, err
 	}
 	id := uuid.New()
-	result.Reference = secret.Opaque()
-	if key != "" {
-		result.Reference = g.newDerivedRef(id)
-	}
+	result.Reference = g.newDerivedRef(id)
 	fingerprint := g.keys.Make("admission-reference", result.Reference)
-	_, err := tx.ExecContext(ctx, `INSERT INTO admission (id,fingerprint_version,ref_digest,registration_id,account_id,
+	_, err = tx.ExecContext(ctx, `INSERT INTO admission (id,fingerprint_version,ref_digest,registration_id,account_id,
 		issuance_id,recovery_generation,stream_epoch,admitted_seq,confirmed_at,expires_at,idem_key,request_hash,derived_reference)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,TRUE)`,
 		id[:], fingerprint.Version, fingerprint.Digest[:], b.RegistrationID[:], b.AccountID[:], issuance[:],
-		b.RecoveryGeneration, p.stream[:], p.sequence, now, result.ExpiresAt, idemKey, requestHash, key != "")
+		b.RecoveryGeneration, p.stream[:], p.sequence, now, result.ExpiresAt, key, hash[:])
 	if err != nil {
 		return Admission{}, err
 	}

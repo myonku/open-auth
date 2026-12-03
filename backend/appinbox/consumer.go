@@ -1,4 +1,4 @@
-// Package appinbox implements the v1 revocation consumer for a business
+// Package appinbox implements the security event consumer for a business
 // application. Each process uses the same application database for API checks.
 package appinbox
 
@@ -70,7 +70,7 @@ func (c *Consumer) post(ctx context.Context, path string, in any, out any) error
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.origin+"/v1/application"+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.origin+"/v2/application"+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}

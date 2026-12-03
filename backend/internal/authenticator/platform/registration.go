@@ -34,7 +34,7 @@ func (p *Service) Register(ctx context.Context, key string, in Registration) (op
 		Display string
 	}{in.Org, in.Display}
 	return p.Operations.Run(ctx, "registration:"+hex.EncodeToString(scope.Digest[:]), "register", key, inHash, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
-		org, base, err := organization.Lock(ctx, tx, in.Org, true)
+		org, base, err := organization.LockCandidate(ctx, tx, in.Org)
 		if err != nil {
 			return operation.Result{}, err
 		}

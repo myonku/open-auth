@@ -1,4 +1,4 @@
-export const integrationPath = '/public/integration';
+export const integrationPath = '/v2/public/integration';
 
 export interface IntegrationDirectory {
   version: string;

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 	"open-auth/internal/authenticator/access"
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/delivery"
+	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/platform"
 	"open-auth/internal/authenticator/profile"
 	"open-auth/internal/config"
@@ -26,8 +28,8 @@ import (
 const requestBudget = 3 * time.Second
 
 func main() {
-	if len(os.Args) < 2 || (os.Args[1] != "check-config" && os.Args[1] != "serve" && os.Args[1] != "initialize") {
-		fmt.Fprintln(os.Stderr, "usage: open-auth {check-config|serve|initialize} [-config <path>]")
+	if len(os.Args) < 2 || (os.Args[1] != "check-config" && os.Args[1] != "check-application-cutover" && os.Args[1] != "serve" && os.Args[1] != "initialize") {
+		fmt.Fprintln(os.Stderr, "usage: open-auth {check-config|check-application-cutover|serve|initialize} [-config <path>]")
 		os.Exit(2)
 	}
 	command := os.Args[1]
@@ -58,16 +60,32 @@ func main() {
 }
 
 func run(settings config.Settings, command, frontendDir string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if command == "check-application-cutover" {
+		db, err := openMySQL(settings, settings.Environment == "production")
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+		if err := checkSchema(ctx, db); err != nil {
+			return err
+		}
+		return checkApplicationCutover(ctx, db, os.Stdout)
+	}
 	deps, err := openDependencies(settings)
 	if err != nil {
 		return err
 	}
 	defer deps.close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if err := deps.checkSchema(ctx); err != nil {
+	if err := checkSchema(ctx, deps.db); err != nil {
 		return err
+	}
+	if command == "serve" {
+		if err := checkApplicationCutover(ctx, deps.db, nil); err != nil {
+			return err
+		}
 	}
 	authority := account.Authority{DB: deps.db}
 	e, err := engine.NewService(deps.db, authority, settings, deps.fingerprints)
@@ -126,6 +144,23 @@ func serve(settings config.Settings, deps *dependencies, gate *access.Gate, page
 		delivery.Worker{DB: deps.db}.Run(ctx, deps.platform.Applications.CloseDue)
 	}()
 	defer func() { stop(); <-eventDone }()
+	directoryDone := make(chan struct{})
+	go func() {
+		defer close(directoryDone)
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := directory.Prune(ctx, deps.db); err != nil && ctx.Err() == nil {
+					slog.Warn("directory retention failed")
+				}
+			}
+		}
+	}()
+	defer func() { stop(); <-directoryDone }()
 	notificationDone := make(chan struct{})
 	go func() {
 		defer close(notificationDone)

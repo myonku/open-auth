@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/entitlement"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
@@ -109,7 +110,7 @@ func (p *Service) RequestMembership(ctx context.Context, a session.Actor, key st
 		default:
 			return operation.Result{}, engine.ErrInput
 		}
-		org, base, err := organization.Lock(ctx, tx, target, true)
+		org, base, err := organization.LockCandidate(ctx, tx, target)
 		if err != nil {
 			return operation.Result{}, err
 		}
@@ -432,7 +433,7 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 				return operation.Result{}, err
 			}
 		}
-		return result, nil
+		return result, directory.Publish(ctx, tx, op, r.base, directory.AffectedPerson{ID: r.subject})
 	}
 	if target.State != "active" {
 		return invalid, nil
@@ -460,7 +461,7 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 			return operation.Result{}, err
 		}
 		result.Login = account.Login
-		return result, nil
+		return result, directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: account.ID})
 	}
 	if err := organization.ActiveCandidate(ctx, tx, r.subject, r.base, r.kind == "join"); err != nil {
 		if errors.Is(err, authenticator.ErrConflict) {
@@ -468,6 +469,7 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 		}
 		return operation.Result{}, err
 	}
+	var former uuid.UUID
 	if r.old != uuid.Nil {
 		subject, sourceOrg, err := organization.Membership(ctx, tx, r.old)
 		if err == nil {
@@ -479,6 +481,7 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 		if err != nil {
 			return operation.Result{}, err
 		}
+		former = sourceOrg
 	}
 	if r.kind != "leave" && r.kind != "resign" {
 		var existing bool
@@ -499,6 +502,7 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 	}
 	switch r.kind {
 	case "resign":
+		former = r.target
 		if err := organization.EndDuty(ctx, tx, r.target, r.duty); err != nil {
 			return operation.Result{}, err
 		}
@@ -515,5 +519,8 @@ func (p *Service) applyApproval(ctx context.Context, tx *sql.Tx, a session.Actor
 			return operation.Result{}, err
 		}
 	}
-	return result, entitlement.PublishAccountChanges(ctx, tx, before, op, r.subject, r.base, apps)
+	if err := entitlement.PublishAccountChanges(ctx, tx, before, op, r.subject, r.base, apps); err != nil {
+		return result, err
+	}
+	return result, directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: r.subject, FormerOrganization: former, FormerDuty: r.kind == "resign"})
 }

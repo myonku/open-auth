@@ -28,6 +28,7 @@ type AccountAuthority interface {
 	FindLogin(context.Context, string) (uuid.UUID, error)
 	CheckLogin(context.Context, *sql.Tx, string, uuid.UUID) error
 	LockAccount(context.Context, *sql.Tx, uuid.UUID) (uint64, bool, error)
+	PlatformLoginEligible(context.Context, *sql.Tx, uuid.UUID) (bool, error)
 	LockRegistration(context.Context, *sql.Tx, uuid.UUID) error
 }
 

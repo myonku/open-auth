@@ -24,7 +24,7 @@ import (
 	"open-auth/internal/engine"
 )
 
-const schemaBaseline = 8
+const schemaBaseline = 10
 
 type dependencies struct {
 	db           *sql.DB
@@ -126,7 +126,7 @@ func openMongo(c config.Settings, production bool) (*mongo.Client, error) {
 }
 
 func (d *dependencies) ready(ctx context.Context) error {
-	if err := d.checkSchema(ctx); err != nil {
+	if err := checkSchema(ctx, d.db); err != nil {
 		return err
 	}
 	if err := d.oidc.CheckSigningReadiness(ctx); err != nil {
@@ -135,9 +135,9 @@ func (d *dependencies) ready(ctx context.Context) error {
 	return d.platform.Sessions.CheckReady(ctx)
 }
 
-func (d *dependencies) checkSchema(ctx context.Context) error {
+func checkSchema(ctx context.Context, db *sql.DB) error {
 	var version int
-	if err := d.db.QueryRowContext(ctx, "SELECT baseline_version FROM schema_baseline WHERE singleton = 1").Scan(&version); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT baseline_version FROM schema_baseline WHERE singleton = 1").Scan(&version); err != nil {
 		return errors.New("MySQL or schema baseline is unavailable")
 	}
 	if version != schemaBaseline {

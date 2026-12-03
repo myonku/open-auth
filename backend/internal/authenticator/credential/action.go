@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
 	"open-auth/internal/authenticator/session"
@@ -386,5 +387,12 @@ func (p *Service) consumeCredential(ctx context.Context, tx *sql.Tx, id, target,
 	if err := account.InvalidateCredentials(ctx, tx, target); err != nil {
 		return operation.Result{}, err
 	}
-	return operation.Result{ID: target, State: "completed"}, operation.Audit(ctx, tx, actor, org, target, uuid.Nil, op, "redeem_"+purpose)
+	result := operation.Result{ID: target, State: "completed"}
+	if err := operation.Audit(ctx, tx, actor, org, target, uuid.Nil, op, "redeem_"+purpose); err != nil {
+		return result, err
+	}
+	if purpose == "activate" {
+		return result, directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: target})
+	}
+	return result, nil
 }

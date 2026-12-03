@@ -7,10 +7,10 @@ export class ApiError extends Error {
 export const sessionExpiredEvent = 'open-auth-session-expired';
 
 async function request(path: string, init?: RequestInit) {
-  const response = await fetch('/v1' + path, { credentials: 'same-origin', cache: 'no-store', ...init });
+  const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store', ...init });
   if (!response.ok) {
-    if (response.status === 401 && !init?.signal?.aborted && path !== '/management/me' &&
-      /^\/(management\/|profile(?:[/?]|$)|platform\/)/.test(path)) {
+    if (response.status === 401 && !init?.signal?.aborted && path !== '/v1/management/me' &&
+      /^\/v1\/(management\/|profile(?:[/?]|$)|platform\/)/.test(path)) {
       window.dispatchEvent(new Event(sessionExpiredEvent));
     }
     const body = await response.json().catch(() => null);
@@ -20,6 +20,10 @@ async function request(path: string, init?: RequestInit) {
 }
 
 export async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return getJSON<T>('/v1' + path, signal);
+}
+
+export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await request(path, { signal });
   return response.json();
 }
@@ -47,7 +51,7 @@ export async function avatarMutation<T>(file: File | undefined, version: string,
 
 async function mutation<T>(path: string, method: string, key: string, body: BodyInit | undefined, headers: Record<string, string>, signal?: AbortSignal) {
   const csrf = document.cookie.match(/(?:^|;\s*)(?:__Host-)?open_auth_csrf=([^;]*)/)?.[1] ?? '';
-  const response = await request(path, {
+  const response = await request('/v1' + path, {
     method, body, signal,
     headers: { ...headers, 'X-CSRF-Token': csrf, 'Idempotency-Key': key },
   });
@@ -55,7 +59,7 @@ async function mutation<T>(path: string, method: string, key: string, body: Body
 }
 
 export async function getCSV(path: string, signal: AbortSignal) {
-  const response = await request(path, { signal });
+  const response = await request('/v1' + path, { signal });
   if (!response.headers.get('Content-Type')?.startsWith('text/csv')) throw new ApiError(502);
   return { data: await response.text(), cursor: response.headers.get('X-Next-Cursor') };
 }

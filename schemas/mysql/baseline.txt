@@ -16,3 +16,5 @@
 016_cross_base_accounts.sql
 017_platform_messages.sql
 018_application_launch.sql
+019_login_identifiers.sql
+020_application_directory.sql

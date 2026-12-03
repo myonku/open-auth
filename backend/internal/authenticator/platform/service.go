@@ -38,7 +38,7 @@ func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, cipher secret.
 		db: db, engine: e, keys: keys, cipher: cipher, Operations: operations,
 		Sessions:     session.New(db, e, keys, cipher, settings, clientSecret),
 		Credentials:  credential.New(db, e, keys, cipher, operations, settings.SMTP.ActionOrigin),
-		Applications: application.New(db, e, keys, operations, settings.Environment != "production"),
+		Applications: application.New(db, e, keys, cipher, operations, settings.Environment != "production"),
 		Profiles:     profile.New(db, avatars, operations),
 	}
 }

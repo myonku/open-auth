@@ -15,6 +15,8 @@ export default {
     frozen: '冻结标记',
     unfrozen: '未冻结',
     organizationName: '搜索组织名称或 ID',
+    organizationPath: '搜索组织名称、路径或 ID',
+    selectOrganization: '请选择组织',
     locate: '在树中定位',
     openOrganization: '打开组织详情',
     currentOrganizations: '启用与草稿',
@@ -88,6 +90,9 @@ export default {
     noInstances: '当前没有实例心跳记录。',
   },
   account: {
+    saveAlias: '保存登录别名',
+    aliasSaved: '登录别名已保存',
+    aliasHint: '使用 3 至 32 个字母、数字、点、下划线或连字符，以字母或数字开头。留空可清除别名。',
     profile: '个人资料',
     loginName: '登录名 {{loginName}}',
     saveProfile: '保存资料',
@@ -119,6 +124,7 @@ export default {
     },
   },
   approvals: {
+    search: '按登录名、别名、注册申请编号或显示名查找',
     queueLabel: '待办类型',
     requests: '审批申请',
     accounts: '账号待处理',
@@ -148,7 +154,7 @@ export default {
     requestSummary: '{{kind}} · {{organization}}',
   },
   organizations: {
-    memberSearch: '搜索显示名、登录名或账号 ID',
+    memberSearch: '搜索显示名、登录名、别名或账号 ID',
     sectionsLabel: '组织管理范围',
     sections: {
       directory: '账号目录',
@@ -266,6 +272,15 @@ export default {
     retryTask: '重新调度原任务',
   },
   applications: {
+    directory: {
+      title: '应用组织目录', progress: '目录同步进度', preset: '人员管理预设', save: '保存目录授权',
+      selectPreset: '请选择人员管理预设', legacy: '历史登记（v1）', administrative: '行政类', production: '生产类',
+      enableMirror: '允许同步组织、人员及直属关系', enableLookup: '允许按稳定主体核验人员状态',
+      duties: '同步管理职责', unmapped: '允许游离账号本地登录', addRoot: '增加授权组织根',
+      defaultRoot: '目录启用时默认授权归属基地 {{base}}。', scopeVersion: '目录授权版本', epoch: '目录代次',
+      ready: '投影状态', active: '已确认快照', inactive: '未就绪', snapshot: '快照来源水位',
+      sourcePending: '待扫描来源变更组', acked: '已确认 / 已交付序号', lag: '最早待扫描变更延迟（秒）',
+    },
     quickLogin: '快速登录',
     details: '应用详情',
     lifecycle: {

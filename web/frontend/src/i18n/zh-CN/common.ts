@@ -22,6 +22,9 @@ export default {
     email: '邮箱',
     displayName: '显示名',
     loginName: '登录名',
+    loginAlias: '登录别名',
+    phone: '联系电话',
+    verifiedEmail: '已验证邮箱',
   },
   language: {
     label: '语言',

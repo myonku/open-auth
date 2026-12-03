@@ -56,6 +56,8 @@ type consoleBrowserFixture struct {
 	PilotSubject string          `json:"pilotSubject"`
 	PilotID      uuid.UUID       `json:"pilotId"`
 	GroupLead    uuid.UUID       `json:"groupLead"`
+	OpenMatchA   uuid.UUID       `json:"openMatchA"`
+	OpenMatchB   uuid.UUID       `json:"openMatchB"`
 }
 
 func consolePerson(t *testing.T, f m3Fixture, org uuid.UUID, name string) consoleIdentity {
@@ -343,6 +345,8 @@ func TestP04Console(t *testing.T) {
 		t.Run("P04 and P05 production build in Chromium", func(t *testing.T) {
 			sameA := org(f.admin, dept, f.owner.ID, "group", "P05 同名小组")
 			sameB := org(f.admin, wide, f.owner.ID, "group", "P05 同名小组")
+			openMatchA := org(f.admin, base, f.owner.ID, "department", "P06 同路径部门")
+			openMatchB := org(f.admin, base, f.owner.ID, "department", "P06 同路径部门")
 			archived := uuid.New()
 			sqlExec(t, s.db, "INSERT INTO organization (id,parent_id,kind,name,state) VALUES (?,?,'group','P05 Browser Archived','archived')", archived[:], wide[:])
 			var candidate operation.Result
@@ -368,7 +372,8 @@ func TestP04Console(t *testing.T) {
 				DeptReceipt: delegated.Operation,
 				SameA:       sameA, SameB: sameB, Archived: archived, CandidateID: candidate.ID,
 				Candidate: consoleIdentity{Login: candidate.Login, Password: password}, PilotOrigin: pilot.origin, PilotSubject: subject, PilotID: pilot.app.ID,
-				GroupLead: groupLead.id,
+				GroupLead:  groupLead.id,
+				OpenMatchA: openMatchA, OpenMatchB: openMatchB,
 			}
 			runConsoleBrowser(t, s, fixture)
 		})

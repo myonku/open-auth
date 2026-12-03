@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
   title: OpenAuth
-  version: 0.5.0
-  description: 平台接口、OpenID Connect 和应用准入。登录回调路径以部署配置为准。
+  version: 0.6.1
+  description: 平台接口、OpenID Connect 及 v2 应用接入。登录回调路径以部署配置为准。
 paths:
   /.well-known/openid-configuration:
     get:
@@ -130,12 +130,13 @@ paths:
                   sub: { type: string }
         '401': { $ref: '#/components/responses/ProtocolError' }
         '503': { $ref: '#/components/responses/ProtocolError' }
-  /v1/application/admissions:
+  /v2/application/admissions:
     post:
       summary: 应用后端首次在线准入
       security: [{ ApplicationCredential: [] }]
       parameters:
-        - { name: Idempotency-Key, in: header, required: false, description: 新接入方提交本键。v1 兼容无键请求，无键请求不提供重试去重。相同键复用原准入，改动输入返回 IDEMPOTENCY_CONFLICT。, schema: { type: string, pattern: '^[A-Za-z0-9._-]{8,128}$' } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      description: 每次请求提供一个幂等键。同键重试复核当前资格后返回原准入。相同键输入变化返回 IDEMPOTENCY_CONFLICT。
       requestBody:
         required: true
         content:
@@ -191,7 +192,7 @@ paths:
       responses:
         '200': { description: 就绪 }
         '503': { description: 未就绪 }
-  /v1/public/integration:
+  /v2/public/integration:
     get:
       summary: 读取接入文档目录
       responses:
@@ -205,8 +206,8 @@ paths:
                 type: object
                 required: [version, status, documents]
                 properties:
-                  version: { type: string, const: v1 }
-                  status: { type: string, const: draft }
+                  version: { type: string, const: v2 }
+                  status: { type: string, const: published }
                   documents:
                     type: array
                     items:
@@ -223,7 +224,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/DocumentMetadata' }
         '304': { $ref: '#/components/responses/NotModified' }
-  /v1/public/integration/protocol.md:
+  /v2/public/integration/protocol.md:
     get:
       summary: 读取接入协议
       responses:
@@ -234,7 +235,7 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/DocumentMetadata' }
         '304': { $ref: '#/components/responses/NotModified' }
-  /v1/public/integration/guide.md:
+  /v2/public/integration/guide.md:
     get:
       summary: 读取接入指南
       responses:
@@ -245,14 +246,22 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/DocumentMetadata' }
         '304': { $ref: '#/components/responses/NotModified' }
+  /login:
+    get:
+      summary: 重新输入凭据以登录平台
+      description: 建立新的平台登录事务，以 prompt=login 发起 OIDC 授权。该路径设为部署回调时，由回调处理器使用。
+      parameters:
+        - { $ref: '#/components/parameters/PlatformLoginReturn' }
+      responses:
+        '303': { description: 设置登录事务 Cookie 并跳转到 OIDC 授权 }
+        '400': { $ref: '#/components/responses/BusinessError' }
+        '503': { $ref: '#/components/responses/BusinessError' }
   /platform/login:
     get:
       summary: "发起有状态的平台登录"
+      description: OIDC 授权可复用符合平台登录条件的 SSO 会话。遇到跨基地账号的现有会话时显示登录表单。
       parameters:
-        - name: return
-          in: query
-          description: 同源控制台页面白名单，包括个人、组织、系统工作区的详情及旧入口。按页面校验 UUID、审批侧和查询字段，登录完成后重新核验记录权限。
-          schema: { type: string, minLength: 1, maxLength: 1024, default: /account }
+        - { $ref: '#/components/parameters/PlatformLoginReturn' }
       responses:
         '303': {"description": "设置登录事务 Cookie 并跳转到 OIDC 授权"}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -431,6 +440,8 @@ paths:
         - { name: kind, in: query, schema: { enum: [register, join, transfer, assign_child, leave, resign, bootstrap] } }
         - { name: state, in: query, schema: { enum: [pending, approved, rejected, withdrawn, expired, invalid] } }
         - { name: actionable, in: query, schema: { type: string, const: 'true' } }
+        - { name: q, in: query, description: 精确登录名、当前别名或注册申请 ID，也可搜索尚未开户的注册申请显示名, schema: { type: string, maxLength: 160 } }
+        - { name: side, in: query, schema: { enum: [source, target, superior, system] } }
         - { $ref: '#/components/parameters/PageCursor' }
       responses:
         '200':
@@ -653,7 +664,7 @@ paths:
       security: [{"PlatformCookie": [], "CSRFHeader": []}]
       parameters:
         - {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "pattern": "^[A-Za-z0-9._-]{8,128}$"}, "required": true}
-      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["base_id", "app_key", "name", "client_id", "audience", "redirect_uri", "ttl_seconds", "reason"], "properties": {"base_id": {"type": "string", "format": "uuid"}, "app_key": {"type": "string"}, "name": {"type": "string"}, "client_id": {"type": "string"}, "audience": {"type": "string"}, "redirect_uri": {"type": "string", "format": "uri"}, "launch_uri": {"$ref": "#/components/schemas/LaunchURI"}, "ttl_seconds": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
+      requestBody: {"required": true, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "required": ["base_id", "app_key", "name", "client_id", "audience", "redirect_uri", "directory_preset", "ttl_seconds", "reason"], "properties": {"base_id": {"type": "string", "format": "uuid"}, "app_key": {"type": "string"}, "name": {"type": "string"}, "client_id": {"type": "string"}, "audience": {"type": "string"}, "redirect_uri": {"type": "string", "format": "uri"}, "launch_uri": {"$ref": "#/components/schemas/LaunchURI"}, "directory_preset": {"$ref": "#/components/schemas/DirectoryPreset"}, "ttl_seconds": {"type": "integer", "minimum": 1}, "reason": {"type": "string", "minLength": 1, "maxLength": 1000}}}}}}
       responses:
         '200': {"description": "操作结果", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OperationResult"}}}}
         '400': {"$ref": "#/components/responses/BusinessError"}
@@ -1066,7 +1077,7 @@ paths:
         '409': {"$ref": "#/components/responses/BusinessError"}
         '429': {"$ref": "#/components/responses/BusinessError"}
         '503': {"$ref": "#/components/responses/BusinessError"}
-  /v1/application/admissions/renew:
+  /v2/application/admissions/renew:
     post:
       summary: "使用请求体中的原准入引用在线续期"
       security: [{"ApplicationCredential": []}]
@@ -1080,18 +1091,7 @@ paths:
         '409': {"$ref": "#/components/responses/BusinessError"}
         '429': {"$ref": "#/components/responses/BusinessError"}
         '503': {"$ref": "#/components/responses/BusinessError"}
-  /v1/application/admissions/{ref}/renew:
-    post:
-      summary: 使用路径中的原准入引用在线续期（v1 兼容）
-      deprecated: true
-      description: 与请求体续期共享结果。此路径不接收请求体或查询参数。
-      security: [{ ApplicationCredential: [] }]
-      parameters:
-        - { name: ref, in: path, required: true, schema: { $ref: '#/components/schemas/OpaqueRef' } }
-      responses:
-        '200': { description: 同一原引用复用已提交的新引用, content: { application/json: { schema: { $ref: '#/components/schemas/Admission' } } } }
-        default: { $ref: '#/components/responses/BusinessError' }
-  /v1/application/heartbeat:
+  /v2/application/heartbeat:
     post:
       summary: 记录实例心跳并按当前登记策略延长有效凭证
       security: [{ ApplicationCredential: [] }]
@@ -1103,14 +1103,14 @@ paths:
       responses:
         '200': { description: 当前连接版本、截止和服务端时间, content: { application/json: { schema: { $ref: '#/components/schemas/Heartbeat' } } } }
         default: { $ref: '#/components/responses/BusinessError' }
-  /v1/application/status:
+  /v2/application/status:
     get:
       summary: 查询本登记的连接与交付状态
       security: [{ ApplicationCredential: [] }]
       responses:
         '200': { description: 登记连接状态, content: { application/json: { schema: { $ref: '#/components/schemas/ConnectionStatus' } } } }
         default: { $ref: '#/components/responses/BusinessError' }
-  /v1/application/subjects/{sub}:
+  /v2/application/subjects/{sub}:
     get:
       summary: 查询本登记已准入的主体状态
       security: [{ ApplicationCredential: [] }]
@@ -1120,7 +1120,7 @@ paths:
         '200': { description: 当前主体状态, content: { application/json: { schema: { $ref: '#/components/schemas/KnownSubject' } } } }
         '404': { $ref: '#/components/responses/BusinessError' }
         default: { $ref: '#/components/responses/BusinessError' }
-  /v1/application/events/pull:
+  /v2/application/events/pull:
     post:
       summary: 读取本代次从已确认位置起的连续事件
       security: [{ ApplicationCredential: [] }]
@@ -1147,7 +1147,7 @@ paths:
                   - { type: object, required: [events], properties: { events: { type: array, items: { $ref: '#/components/schemas/ApplicationEvent' } } } }
         '409': { $ref: '#/components/responses/BusinessError' }
         default: { $ref: '#/components/responses/BusinessError' }
-  /v1/application/events/ack:
+  /v2/application/events/ack:
     post:
       summary: 确认本代次已交付的连续处理末序号
       security: [{ ApplicationCredential: [] }]
@@ -1160,7 +1160,7 @@ paths:
         '200': { $ref: '#/components/responses/Progress' }
         '409': { $ref: '#/components/responses/BusinessError' }
         default: { $ref: '#/components/responses/BusinessError' }
-  /v1/application/events/reconcile:
+  /v2/application/events/reconcile:
     post:
       summary: 创建或连续读取同一个对账快照
       security: [{ ApplicationCredential: [] }]
@@ -1175,7 +1175,7 @@ paths:
       responses:
         '200': { description: 固定水位与当前页；next_offset 缺省表示末页, content: { application/json: { schema: { $ref: '#/components/schemas/ReconcileSnapshot' } } } }
         default: { $ref: '#/components/responses/BusinessError' }
-  /v1/application/events/reconcile/ack:
+  /v2/application/events/reconcile/ack:
     post:
       summary: 确认已完整读取且持久应用的对账基线
       security: [{ ApplicationCredential: [] }]
@@ -1188,14 +1188,14 @@ paths:
         '200': { $ref: '#/components/responses/Progress' }
         '409': { $ref: '#/components/responses/BusinessError' }
         default: { $ref: '#/components/responses/BusinessError' }
-  /v1/application/branding:
+  /v2/application/branding:
     get:
       summary: 读取本登记品牌元数据与强 ETag
       security: [{ ApplicationCredential: [] }]
       responses:
         '200': { $ref: '#/components/responses/Branding' }
         default: { $ref: '#/components/responses/BusinessError' }
-  /v1/application/branding/logo:
+  /v2/application/branding/logo:
     parameters:
       - { $ref: '#/components/parameters/VersionTag' }
       - { $ref: '#/components/parameters/IdempotencyKey' }
@@ -1363,12 +1363,173 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/Operation' }
         default: { $ref: '#/components/responses/BusinessError' }
+  /v1/credentials/login-alias:
+    post:
+      summary: 使用本人当前密码设置或清除登录别名
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/LoginAliasChange' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Operation' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/accounts/{id}/login-alias:
+    post:
+      summary: 系统管理员经本人再认证为跨基地账号维护别名
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/ObjectID' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ManagedLoginAliasChange' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Operation' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/registration/organization-candidates:
+    get:
+      summary: 分页查询开放注册的部门及其可见祖先路径
+      parameters:
+        - { $ref: '#/components/parameters/OrganizationSearch' }
+        - { $ref: '#/components/parameters/PageCursor' }
+      responses:
+        '200': { $ref: '#/components/responses/OrganizationCandidates' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/organization-candidates:
+    get:
+      summary: 分页查询当前动作可选的组织及祖先路径
+      security: [{ PlatformCookie: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/OrganizationSearch' }
+        - { $ref: '#/components/parameters/PageCursor' }
+        - { $ref: '#/components/parameters/ActingOrg' }
+        - name: action
+          in: query
+          required: true
+          schema: { enum: [join, transfer, assign_child, create_account, create_organization, register_application, grant_branch, directory_root] }
+        - { name: child_kind, in: query, description: 创建组织时指定拟创建的子组织类型, schema: { enum: [department, subdepartment, group] } }
+        - { name: membership_id, in: query, description: 调动和下派所替换的当前关系, schema: { type: string, format: uuid } }
+        - { name: registration_id, in: query, description: 下级授权动作所用登记, schema: { type: string, format: uuid } }
+        - { name: upstream_id, in: query, description: 下级授权动作所用有效分发来源, schema: { type: string, format: uuid } }
+      responses:
+        '200': { $ref: '#/components/responses/OrganizationCandidates' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v1/management/registrations/{id}/directory:
+    parameters: [{ $ref: '#/components/parameters/ObjectID' }]
+    get:
+      summary: 系统管理员查看登记目录授权及源日志进度
+      security: [{ PlatformCookie: [] }]
+      responses:
+        '200':
+          description: 当前配置与独立目录进度
+          content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryAdministration' } } }
+        default: { $ref: '#/components/responses/BusinessError' }
+    post:
+      summary: 系统管理员按登记版本配置预设和目录授权
+      security: [{ PlatformCookie: [], CSRFHeader: [] }]
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryConfiguration' } } }
+      responses:
+        '200': { $ref: '#/components/responses/Operation' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v2/application/directory/status:
+    get:
+      summary: 读取本登记的目录权限及确认位置
+      description: 有效凭证在登记暂停期间仍可读取状态，registration_state 为 paused。
+      security: [{ ApplicationCredential: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/DirectoryStatus' }
+        '401': { $ref: '#/components/responses/BusinessError', description: APP_CREDENTIAL_INVALID。凭证过期、被重发替换或登记已注销。 }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v2/application/directory/lookup:
+    post:
+      summary: 获准生产类登记按已知签发者和主体精确核验
+      description: 范围外和不存在的主体均返回 404。
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryIdentity' } } }
+      responses:
+        '200':
+          description: 主体及当前状态
+          content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryPersonStatus' } } }
+        '404': { $ref: '#/components/responses/BusinessError' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v2/application/directory/snapshots:
+    post:
+      summary: 按当前目录代次创建或恢复行政类目录快照
+      security: [{ ApplicationCredential: [] }]
+      requestBody: { $ref: '#/components/requestBodies/DirectoryEpoch' }
+      responses:
+        '200':
+          description: 代次、起始序号 0、总页数和截止
+          content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryManifest' } } }
+        '409': { $ref: '#/components/responses/BusinessError' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v2/application/directory/snapshots/page:
+    post:
+      summary: 读取行政类快照中已连续交付或紧接当前进度的一页
+      description: 消费者逐页持久化后，可在同一有效快照代次从首个未持久化页接续。
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryPageRequest' } } }
+      responses:
+        '200':
+          description: 零基页号及同水位的组织、人员和关系
+          content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryPage' } } }
+        '403': { $ref: '#/components/responses/BusinessError', description: ACCESS_DENIED。登记暂停或当前目录授权不足。 }
+        '409': { $ref: '#/components/responses/BusinessError' }
+        '429': { $ref: '#/components/responses/BusinessError', description: RATE_LIMITED。目录请求超过当前窗口的登记预算。 }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v2/application/directory/snapshots/ack:
+    post:
+      summary: 本地原子安装全部已交付的快照页后确认起始位置
+      security: [{ ApplicationCredential: [] }]
+      requestBody: { $ref: '#/components/requestBodies/DirectoryEpoch' }
+      responses:
+        '200': { $ref: '#/components/responses/DirectoryStatus' }
+        '409': { $ref: '#/components/responses/BusinessError' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v2/application/directory/events/pull:
+    post:
+      summary: 从共享确认位置获取行政类目录的连续可见变更组
+      security: [{ ApplicationCredential: [] }]
+      requestBody: { $ref: '#/components/requestBodies/DirectoryEpoch' }
+      responses:
+        '200':
+          description: 变更组及非空批次的签封确认回执
+          content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryBatch' } } }
+        '409': { $ref: '#/components/responses/BusinessError' }
+        default: { $ref: '#/components/responses/BusinessError' }
+  /v2/application/directory/events/ack:
+    post:
+      summary: 确认业务库已提交的连续变更前缀
+      security: [{ ApplicationCredential: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryAck' } } }
+      responses:
+        '200': { $ref: '#/components/responses/DirectoryStatus' }
+        '409': { $ref: '#/components/responses/BusinessError' }
+        default: { $ref: '#/components/responses/BusinessError' }
 components:
   requestBodies:
+    DirectoryEpoch:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/DirectoryEpoch' } } }
     Image:
       required: true
       content: { image/jpeg: { schema: { type: string, format: binary } }, image/png: { schema: { type: string, format: binary } } }
   parameters:
+    PlatformLoginReturn:
+      name: return
+      in: query
+      description: 同源控制台页面白名单，包括个人、组织、系统工作区的详情及旧入口。按页面校验 UUID、审批侧和查询字段，登录完成后重新核验记录权限。
+      schema: { type: string, minLength: 1, maxLength: 1024, default: /account }
     ObjectID: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     ActingOrg: { name: acting_org_id, in: query, schema: { type: string, format: uuid } }
     IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, pattern: '^[A-Za-z0-9._-]{8,128}$' } }
@@ -1382,8 +1543,206 @@ components:
     MemberFrozen: { name: frozen, in: query, schema: { type: string, enum: ['true', 'false'] } }
     MemberKind: { name: kind, in: query, description: 仅全局系统账号列表与导出支持, schema: { $ref: '#/components/schemas/AccountKind' } }
     PageCursor: { name: cursor, in: query, schema: { type: string } }
+    OrganizationSearch: { name: q, in: query, description: 组织名称、祖先路径或组织 ID, schema: { type: string, maxLength: 650 } }
     PageLimit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
   schemas:
+    LoginAliasChange:
+      type: object
+      additionalProperties: false
+      required: [login_alias, current_password, expected_version]
+      properties:
+        login_alias: { type: string, description: 去除首尾空白后校验 3 至 32 个 ASCII 字符并按小写存储，空串清除 }
+        current_password: { type: string, format: password, writeOnly: true }
+        expected_version: { $ref: '#/components/schemas/Sequence' }
+    ManagedLoginAliasChange:
+      type: object
+      additionalProperties: false
+      required: [login_alias, current_password, expected_version, reason]
+      properties:
+        login_alias: { type: string, description: 空串清除当前别名 }
+        current_password: { type: string, format: password, writeOnly: true }
+        expected_version: { $ref: '#/components/schemas/Sequence' }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    OrganizationCandidate:
+      type: object
+      required: [id, name, ancestor_path, ambiguous]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        ancestor_path: { type: string }
+        ambiguous: { type: boolean, description: 同一可见路径存在重名选项，应显示组织 ID }
+    DirectoryPreset: { type: string, enum: [administrative, production] }
+    DirectoryPermission: { type: string, enum: [none, mirror, lookup] }
+    DirectoryLocalAccounts: { type: string, enum: [disabled, maintenance, unmapped] }
+    DirectoryConfiguration:
+      type: object
+      additionalProperties: false
+      required: [preset, permission, local_accounts, expected_version, reason]
+      oneOf:
+        - properties:
+            preset: { const: administrative }
+            permission: { enum: [none, mirror] }
+            local_accounts: { const: maintenance }
+        - properties:
+            preset: { const: production }
+            permission: { enum: [none, lookup] }
+            local_accounts: { enum: [disabled, unmapped] }
+      properties:
+        preset: { $ref: '#/components/schemas/DirectoryPreset' }
+        permission: { $ref: '#/components/schemas/DirectoryPermission' }
+        local_accounts: { $ref: '#/components/schemas/DirectoryLocalAccounts' }
+        root_ids:
+          type: [array, 'null']
+          maxItems: 64
+          uniqueItems: true
+          items: { type: string, format: uuid }
+          description: 启用时省略或传空列表默认采用登记归属基地，跨基地根需逐项批准
+        include_duties: { type: boolean, default: false, description: 仅 mirror 授权支持 }
+        expected_version: { $ref: '#/components/schemas/Sequence' }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    DirectoryStatus:
+      type: object
+      required: [preset, permission, local_accounts, registration_id, registration_state, scope_version, epoch, recovery_generation, ready, acked_seq, delivered_seq]
+      properties:
+        preset: { type: string, enum: [administrative, production, legacy], description: legacy 是已注销登记在管理读取中的历史标记 }
+        permission: { $ref: '#/components/schemas/DirectoryPermission' }
+        local_accounts: { $ref: '#/components/schemas/DirectoryLocalAccounts' }
+        registration_id: { type: string, format: uuid }
+        registration_state: { type: string, enum: [provisioning, active, paused, closed] }
+        scope_version: { $ref: '#/components/schemas/Sequence' }
+        epoch: { type: string, format: uuid }
+        recovery_generation: { $ref: '#/components/schemas/Sequence' }
+        ready: { type: boolean }
+        acked_seq: { $ref: '#/components/schemas/Sequence' }
+        delivered_seq: { $ref: '#/components/schemas/Sequence' }
+        last_ack_at: { type: string, format: date-time }
+    DirectoryAdministration:
+      allOf:
+        - { $ref: '#/components/schemas/DirectoryStatus' }
+        - type: object
+          required: [root_ids, include_duties, source_ack, source_pending, lag_seconds]
+          properties:
+            root_ids: { type: array, items: { type: string, format: uuid } }
+            include_duties: { type: boolean }
+            snapshot_watermark: { $ref: '#/components/schemas/Sequence' }
+            source_ack: { $ref: '#/components/schemas/Sequence' }
+            source_pending: { $ref: '#/components/schemas/Sequence' }
+            lag_seconds: { type: integer, minimum: 0 }
+    DirectoryIdentity:
+      type: object
+      additionalProperties: false
+      required: [iss, sub]
+      properties:
+        iss: { type: string, minLength: 1, maxLength: 255 }
+        sub: { type: string, minLength: 1, maxLength: 255 }
+    DirectoryPersonStatus:
+      type: object
+      required: [iss, sub, state, frozen]
+      properties:
+        iss: { type: string }
+        sub: { type: string }
+        state: { type: string, enum: [pending, active, disabled] }
+        frozen: { type: boolean }
+    DirectoryPerson:
+      allOf:
+        - { $ref: '#/components/schemas/DirectoryPersonStatus' }
+        - type: object
+          required: [display_name]
+          properties:
+            display_name: { type: string }
+    DirectoryOrganization:
+      type: object
+      required: [id, parent_id, kind, name, state]
+      properties:
+        id: { type: string, format: uuid }
+        parent_id: { type: [string, 'null'], format: uuid }
+        kind: { type: string, enum: [base, department, subdepartment, group] }
+        name: { type: string }
+        state: { type: string, enum: [draft, active, archived] }
+    DirectoryRelation:
+      type: object
+      required: [id, organization_id, kind]
+      properties:
+        id: { type: string, format: uuid }
+        organization_id: { type: string, format: uuid }
+        kind: { type: string, enum: [membership, duty] }
+    DirectorySnapshotItem:
+      oneOf:
+        - type: object
+          required: [organization]
+          properties: { organization: { $ref: '#/components/schemas/DirectoryOrganization' } }
+        - type: object
+          required: [person]
+          properties: { person: { $ref: '#/components/schemas/DirectoryPerson' } }
+        - type: object
+          required: [relation]
+          properties:
+            relation:
+              allOf:
+                - { $ref: '#/components/schemas/DirectoryRelation' }
+                - type: object
+                  required: [iss, sub]
+                  properties: { iss: { type: string }, sub: { type: string } }
+    DirectoryEpoch:
+      type: object
+      additionalProperties: false
+      required: [epoch]
+      properties:
+        epoch: { type: string, format: uuid }
+    DirectoryManifest:
+      type: object
+      required: [epoch, watermark, page_count, expires_at]
+      properties:
+        epoch: { type: string, format: uuid }
+        watermark: { const: '0' }
+        page_count: { type: integer, minimum: 0 }
+        expires_at: { type: string, format: date-time }
+    DirectoryPageRequest:
+      type: object
+      additionalProperties: false
+      required: [epoch, page]
+      properties:
+        epoch: { type: string, format: uuid }
+        page: { type: integer, minimum: 0 }
+    DirectoryPage:
+      type: object
+      required: [epoch, page, items]
+      properties:
+        epoch: { type: string, format: uuid }
+        page: { type: integer, minimum: 0 }
+        items: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/DirectorySnapshotItem' } }
+    DirectoryPersonUpdate:
+      type: object
+      required: [iss, sub, person, relations]
+      properties:
+        iss: { type: string }
+        sub: { type: string }
+        person: { oneOf: [{ $ref: '#/components/schemas/DirectoryPerson' }, { type: 'null' }] }
+        relations: { type: array, items: { $ref: '#/components/schemas/DirectoryRelation' } }
+    DirectoryEvent:
+      type: object
+      required: [event_id, seq, committed_at, organizations, people]
+      properties:
+        event_id: { type: string, format: uuid }
+        seq: { $ref: '#/components/schemas/Sequence' }
+        committed_at: { type: string, format: date-time }
+        organizations: { type: array, items: { $ref: '#/components/schemas/DirectoryOrganization' } }
+        people: { type: array, items: { $ref: '#/components/schemas/DirectoryPersonUpdate' } }
+    DirectoryBatch:
+      type: object
+      required: [epoch, caught_up, events]
+      properties:
+        epoch: { type: string, format: uuid }
+        caught_up: { type: boolean }
+        receipt: { type: string, maxLength: 512 }
+        events: { type: array, maxItems: 25, items: { $ref: '#/components/schemas/DirectoryEvent' } }
+    DirectoryAck:
+      type: object
+      additionalProperties: false
+      required: [epoch, receipt]
+      properties:
+        epoch: { type: string, format: uuid }
+        receipt: { type: string, minLength: 1, maxLength: 512 }
     Sequence: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
     OpaqueRef: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' }
     LaunchURI:
@@ -1585,8 +1944,8 @@ components:
                   state: { type: string }
                   attempts: { type: integer, minimum: 0 }
                   last_error_code: { type: string }
-    ManagementProfile: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "navigation_scope": {"type": "string", "description": "会话内导航存储命名空间"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "system_admin": {"type": "boolean"}, "email": {"type": "string"}, "phone": {"type": "string"}, "base_id": {"type": "string", "format": "uuid"}, "duties": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}, "memberships": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}}}
-    Relation: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "name": {"type": "string"}}}
+    ManagementProfile: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "navigation_scope": {"type": "string", "description": "会话内导航存储命名空间"}, "kind": {"$ref": "#/components/schemas/AccountKind"}, "login_alias": {"type": "string"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "system_admin": {"type": "boolean"}, "email": {"type": "string"}, "phone": {"type": "string"}, "base_id": {"type": "string", "format": "uuid"}, "duties": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}, "memberships": {"type": "array", "items": {"$ref": "#/components/schemas/Relation"}}}}
+    Relation: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "organization_id": {"type": "string", "format": "uuid"}, "ancestor_path": {"type": "string"}, "name": {"type": "string"}}}
     Organization: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "parent_id": {"type": "string", "format": "uuid"}, "kind": {"type": "string"}, "name": {"type": "string"}, "state": {"type": "string"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}}}
     OrganizationDetail:
       allOf:
@@ -1617,7 +1976,7 @@ components:
         data: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/DirectoryNode' } }
         next_cursor: { type: string }
     AccountKind: {type: string, enum: [standard, cross_base]}
-    Member: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "membership_id": {"type": "string", "format": "uuid"}, "kind": {"$ref": "#/components/schemas/AccountKind"}}}
+    Member: {"type": "object", "properties": {"id": {"type": "string", "format": "uuid"}, "display_name": {"type": "string"}, "login_name": {"type": "string"}, "state": {"type": "string"}, "frozen": {"type": "boolean"}, "version": {"type": "string", "pattern": "^[1-9][0-9]*$"}, "login_alias": {"type": "string"}, "phone": {"type": "string"}, "email": {"type": "string"}, "membership_id": {"type": "string", "format": "uuid"}, "kind": {"$ref": "#/components/schemas/AccountKind"}}}
     MemberDetail:
       allOf:
         - { $ref: '#/components/schemas/Member' }
@@ -1737,6 +2096,25 @@ components:
     UserAccessToken: { type: http, scheme: bearer, bearerFormat: JWT }
     ApplicationCredential: { type: http, scheme: bearer }
   responses:
+    OrganizationCandidates:
+      description: 匹配当前动作范围的一页候选
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data]
+            properties:
+              data: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/OrganizationCandidate' } }
+              next_cursor: { type: string }
+    DirectoryStatus:
+      description: 当前登记目录及确认进度
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/DirectoryStatus' }
+              - properties:
+                  preset: { $ref: '#/components/schemas/DirectoryPreset' }
     Operation:
       description: 脱敏业务回执，受控重发仅首次返回秘密
       content: { application/json: { schema: { $ref: '#/components/schemas/OperationResult' } } }

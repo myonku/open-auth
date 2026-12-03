@@ -15,7 +15,7 @@ import { Link as RouterLink } from 'react-router';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { getDocument } from '../../api/client';
-import { documents } from '../../api/integration';
+import { documents, integrationPath } from '../../api/integration';
 import PageContainer from '../../components/common/PageContainer';
 import { Resource } from '../../components/common/Feedback';
 import { useResource } from '../../hooks/useResource';
@@ -47,9 +47,11 @@ const components: Components = {
   h3: ({ children }) => <Typography component="h3" variant="subtitle1" gutterBottom>{children}</Typography>,
   p: ({ children }) => <Typography component="p" gutterBottom>{children}</Typography>,
   a: ({ href, children }) => {
-    const document = Object.values(documents).find((entry) => '/v1' + entry.path === href);
-    const route = document?.route ?? (href === '/v1/public/integration' ? '/onboarding' : href?.startsWith('#') ? href : undefined);
-    if (route) return <Link component={RouterLink} to={route}>{children}</Link>;
+    const path = href?.split('#', 1)[0];
+    const document = Object.values(documents).find((entry) => entry.path === path);
+    const route = document?.route ?? (path === integrationPath ? '/onboarding' : undefined);
+    if (route && path && href) return <Link component={RouterLink} to={route + href.slice(path.length)}>{children}</Link>;
+    if (href?.startsWith('#')) return <Link component={RouterLink} to={href}>{children}</Link>;
     return <Link href={href}>{children}</Link>;
   },
   pre: ({ children }) => <TableContainer component="pre" tabIndex={0}>{children}</TableContainer>,
@@ -74,7 +76,7 @@ export default function IntegrationDocument({ document }: { document: keyof type
         { title: t('navigation:pages.onboarding'), path: '/onboarding' },
         { title },
       ]}
-      onRefresh={markdown.reload} sourceLink={{ href: '/v1' + path, label: t('onboarding.documents.viewSource') }}>
+      onRefresh={markdown.reload} sourceLink={{ href: path, label: t('onboarding.documents.viewSource') }}>
       <Resource query={markdown} loadingShape="article">{(source) => source.trim() ? (
         <Card component="article" variant="outlined">
           <CardContent>

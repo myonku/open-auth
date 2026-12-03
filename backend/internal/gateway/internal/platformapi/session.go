@@ -14,7 +14,7 @@ import (
 
 func (g routes) registerSession(register registerRoute, s config.Settings) {
 	p := g.platform
-	register("GET /platform/login", func(w http.ResponseWriter, r *http.Request) {
+	startLogin := func(w http.ResponseWriter, r *http.Request) {
 		query, err := url.ParseQuery(r.URL.RawQuery)
 		returnPath := query.Get("return")
 		if returnPath == "" && !query.Has("return") {
@@ -32,9 +32,16 @@ func (g routes) registerSession(register registerRoute, s config.Settings) {
 		g.cookies.Set(w, "platform_flow", flow.Cookie, 600, true)
 		q := url.Values{"client_id": {s.OIDC.PlatformClientID}, "redirect_uri": {s.OIDC.PlatformRedirect}, "response_type": {"code"},
 			"scope": {"openid"}, "state": {flow.State}, "nonce": {flow.Nonce}, "code_challenge": {flow.Challenge}, "code_challenge_method": {"S256"}}
+		if r.URL.Path == "/login" {
+			q.Set("prompt", "login")
+		}
 		http.Redirect(w, r, g.protocol.Prefix+"/oidc/authorize?"+q.Encode(), http.StatusSeeOther)
-	})
+	}
+	register("GET /platform/login", startLogin)
 	callback, _ := url.Parse(s.OIDC.PlatformRedirect)
+	if callback.Path != "/login" {
+		register("GET /login", startLogin)
+	}
 	register("GET "+callback.Path, func(w http.ResponseWriter, r *http.Request) {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil || !httpx.ValidForm(q, "state", "code") {

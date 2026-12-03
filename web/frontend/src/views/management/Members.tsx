@@ -10,7 +10,7 @@ import Button from '@mui/material/Button';
 import Stack from '@mui/material/Stack';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { EMPTY_ID, scoped, type Member, type MemberDetail, type Organization, type OrganizationDetail, type Result } from '../../api/management';
+import { EMPTY_ID, scoped, type Member, type MemberDetail, type OrganizationCandidate, type OrganizationDetail, type Result } from '../../api/management';
 import CursorControls from '../../components/common/CursorControls';
 import { Failure, Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
@@ -30,10 +30,13 @@ import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { useSession } from '../../router/session';
 import { useWorkspace } from '../../router/workspaceContext';
 import { AccountStatus, AssignMember, ChangeMember, CreateAccount, EditAccountName, IssueCredential } from './OrganizationForms';
+import { organizationCandidates } from '../../components/forms/OrganizationSelect';
+import LoginAliasForm from '../../components/forms/LoginAliasForm';
 
 const empty: Member[] = [];
 const hiddenIdentifiers = { columns: { columnVisibilityModel: { id: false, membership_id: false } } };
 const actions = {
+  alias: { label: 'account.saveAlias', icon: <EditOutlined /> },
   removeMember: { label: 'organizations.actions.removeMember', icon: <PersonRemoveOutlined /> },
   assign: { label: 'organizations.dialog.assign', icon: <GroupOutlined /> },
   status: { label: 'organizations.dialog.status', icon: <EditOutlined /> },
@@ -79,11 +82,11 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
   const label = useDomainLabel();
   const title = t(global ? 'navigation:pages.accounts' : 'navigation:pages.members');
   const organization = useResource<OrganizationDetail>(global ? null : scoped('organizations/' + org, workspace.actingOrgId));
-  const directory = useResource<Organization[]>(global && mode === 'create' ? '/management/directory' : null);
-  const children = useResource<Organization[]>(accountId && workspace.kind === 'organization' ? scoped('organizations', org) : null);
-  const childOptions = children.data?.filter((item) => item.parent_id === org && item.state === 'active') ?? [];
   const accounts = useCursorPage<Member>(accountId || mode ? null : scoped('accounts', org, filters));
   const detail = useResource<MemberDetail>(accountId ? scoped('accounts/' + accountId, org) : null);
+  const membership = detail.data?.membership_id;
+  const children = useCursorPage<OrganizationCandidate>(workspace.kind === 'organization' && membership && membership !== EMPTY_ID
+    ? organizationCandidates('assign_child', { acting_org_id: org, membership_id: membership }) : null);
   const parentCrumb = { title: organization.data?.name ?? t('fields.organization'), path: parent };
   const receipt = result && !params.has('action') && result.accountId === accountId
     && <OperationResult result={result.value} onClose={() => setResult(undefined)} />;
@@ -97,7 +100,6 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
     detail.reload();
     children.reload();
     organization.reload();
-    directory.reload();
     reloadSession();
   }
 
@@ -109,7 +111,7 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
     const available: Action[] = [];
     if (row && row.id !== me.id) {
       if (row.can_manage) {
-        if (row.kind === 'cross_base') available.push('renameAccount');
+        if (row.kind === 'cross_base') available.push('renameAccount', 'alias');
         if (row.state === 'pending') {
           available.push('activate');
         } else {
@@ -118,7 +120,7 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
         }
       }
       if (!global && row.membership_id !== EMPTY_ID) {
-        if (workspace.kind === 'organization' && childOptions.length) available.push('assign');
+        if (children.data?.data.length) available.push('assign');
         available.push('removeMember');
       }
     }
@@ -144,6 +146,7 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
           <Stack spacing={2}>
             <RecordFields fields={[
               { label: t('common:fields.loginName'), value: member.login_name },
+              ...(global && member.kind === 'cross_base' ? [{ label: t('common:fields.loginAlias'), value: member.login_alias || '—' }] : []),
               { label: t('organizations.account.kind'), value: accountKind(member) },
               { label: t('fields.state'), value: <Stack direction="row" useFlexGap sx={{ flexWrap: 'wrap', gap: 0.5 }}>
                 <StatusChip state={member.state} />{member.frozen && <StatusChip state="frozen" />}
@@ -166,8 +169,10 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
               ? <Resource query={children} loadingShape="fields">{() => <RecordMissing />}</Resource> : <RecordMissing />)}
             {edit && <Box key={member.id + edit.id + member.version} sx={{ maxWidth: '40rem' }}>
               {edit.id === 'renameAccount' && <EditAccountName member={member} {...callbacks} />}
+              {edit.id === 'alias' && <LoginAliasForm endpoint={'/management/accounts/' + member.id + '/login-alias'}
+                alias={member.login_alias ?? ''} version={member.version} managed {...callbacks} />}
               {edit.id === 'removeMember' && <ChangeMember org={org} member={member} {...callbacks} />}
-              {edit.id === 'assign' && <AssignMember member={member} children={childOptions} {...callbacks} />}
+              {edit.id === 'assign' && <AssignMember member={member} {...callbacks} />}
               {edit.id === 'status' && <AccountStatus org={org} member={member} {...callbacks} />}
               {(edit.id === 'activate' || edit.id === 'reset' || edit.id === 'change') &&
                 <OperationContent key={edit.id} onSaved={refresh} onClose={() => void navigate(record.path, { replace: true })}>
@@ -186,8 +191,7 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
     const heading = t(creating ? 'organizations.actions.createAccount' : 'organizations.actions.addMember');
     const operation = <OperationContent onSaved={refresh} onClose={() => void navigate(path, { replace: true })}>
       {(finish) => !creating ? <ChangeMember org={org} onSuccess={finish} onConflict={refresh} />
-        : global ? <Resource query={directory}>{(data) => <CreateAccount org={org} organizations={data} onSuccess={finish} onConflict={refresh} />}</Resource>
-        : <CreateAccount org={org} organizations={[]} onSuccess={finish} onConflict={refresh} />}
+        : <CreateAccount org={org} onSuccess={finish} onConflict={refresh} />}
     </OperationContent>;
     return <RecordPage title={heading} parent={{ title, path }} ancestors={global ? [] : [parentCrumb]} onRefresh={refresh}>
       {global ? operation : <Resource query={organization} loadingShape="fields">
@@ -223,6 +227,9 @@ function MemberDirectory({ org, path, parent, accountId }: { org: string; path: 
             </Stack>
           ) },
           { field: 'login_name', headerName: t('common:fields.loginName'), minWidth: 150 },
+          { field: 'login_alias', headerName: t('common:fields.loginAlias'), minWidth: 130, valueFormatter: (value) => value || '—' },
+          { field: 'phone', headerName: t('common:fields.phone'), minWidth: 140, valueFormatter: (value) => value || '—' },
+          { field: 'email', headerName: t('common:fields.verifiedEmail'), minWidth: 185, valueFormatter: (value) => value || '—' },
           ...(global ? [{ field: 'kind', headerName: t('organizations.account.kind'), minWidth: 115, renderCell: ({ row }: { row: Member }) => accountKind(row) }]
             : [{ field: 'membership_id', headerName: t('fields.membershipId'), minWidth: 260 }]),
           { field: 'id', headerName: t('fields.accountId'), minWidth: 260 },

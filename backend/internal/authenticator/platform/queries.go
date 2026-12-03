@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,12 +31,15 @@ type Relation struct {
 	ID   uuid.UUID `json:"id"`
 	Org  uuid.UUID `json:"organization_id"`
 	Name string    `json:"name"`
+	Path string    `json:"ancestor_path"`
 }
 type Me struct {
 	Person
 	NavigationScope string     `json:"navigation_scope"`
 	Email           string     `json:"email"`
 	Phone           string     `json:"phone"`
+	Alias           string     `json:"login_alias"`
+	Kind            string     `json:"kind"`
 	System          bool       `json:"system_admin"`
 	Base            uuid.UUID  `json:"base_id"`
 	Duties          []Relation `json:"duties"`
@@ -54,8 +58,9 @@ func (p *Service) Me(ctx context.Context, a session.Actor) (Me, error) {
 		return m, err
 	}
 	err = tx.QueryRowContext(ctx, `SELECT a.id,a.login_name,a.display_name,a.state,a.frozen,a.version,a.home_base_id,
-		COALESCE(a.phone,''),COALESCE(e.display_email,'') FROM account a LEFT JOIN email_claim e ON e.bound_account_id=a.id WHERE a.id=?`, a.ID[:]).
-		Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Base, &m.Phone, &m.Email)
+		COALESCE(a.phone,''),COALESCE(e.display_email,''),COALESCE(i.name,''),a.kind FROM account a
+		LEFT JOIN email_claim e ON e.bound_account_id=a.id LEFT JOIN login_identifier i ON i.account_id=a.id AND i.active_slot=2 WHERE a.id=?`, a.ID[:]).
+		Scan(&m.ID, &m.Login, &m.Display, &m.State, &m.Frozen, &m.Version, &m.Base, &m.Phone, &m.Email, &m.Alias, &m.Kind)
 	if err != nil {
 		return m, operation.DomainError(err)
 	}
@@ -71,8 +76,8 @@ func (p *Service) Me(ctx context.Context, a session.Actor) (Me, error) {
 }
 
 func relations(ctx context.Context, tx *sql.Tx, table string, id uuid.UUID) ([]Relation, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.org_id,o.name FROM `+table+` r JOIN organization o ON o.id=r.org_id
-		WHERE r.account_id=? AND r.live_slot=1 AND o.state='active' ORDER BY o.name,r.id`, id[:])
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.org_id,o.name,`+ancestorNames+` FROM `+table+` r JOIN organization o ON o.id=r.org_id `+
+		ancestorJoins+` WHERE r.account_id=? AND r.live_slot=1 AND o.state='active' ORDER BY o.name,r.id`, id[:])
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +85,7 @@ func relations(ctx context.Context, tx *sql.Tx, table string, id uuid.UUID) ([]R
 	out := []Relation{}
 	for rows.Next() {
 		var r Relation
-		if err := rows.Scan(&r.ID, &r.Org, &r.Name); err != nil {
+		if err := rows.Scan(&r.ID, &r.Org, &r.Name, &r.Path); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -125,6 +130,9 @@ type Member struct {
 	Person
 	Membership uuid.UUID `json:"membership_id"`
 	Kind       string    `json:"kind,omitempty"`
+	Alias      string    `json:"login_alias,omitempty"`
+	Phone      string    `json:"phone,omitempty"`
+	Email      string    `json:"email,omitempty"`
 }
 
 type RequestView struct {
@@ -181,14 +189,16 @@ func (p *Service) Requests(ctx context.Context, a session.Actor, org uuid.UUID, 
 }
 
 type RequestFilter struct {
-	Kind, State string
-	Actionable  bool
+	Kind, State, Search, Side string
+	Actionable                bool
 }
 
 func (p *Service) RequestPage(ctx context.Context, a session.Actor, org uuid.UUID, cursor string, filter RequestFilter) (Page[RequestView], error) {
 	var page Page[RequestView]
+	filter.Search = strings.TrimSpace(filter.Search)
 	if !enumFilter(filter.Kind, "register", "join", "transfer", "assign_child", "leave", "resign", "bootstrap") ||
-		!enumFilter(filter.State, "pending", "approved", "rejected", "withdrawn", "expired", "invalid") {
+		!enumFilter(filter.State, "pending", "approved", "rejected", "withdrawn", "expired", "invalid") ||
+		!enumFilter(filter.Side, "source", "target", "superior", "system") || len([]rune(filter.Search)) > 160 {
 		return page, engine.ErrInput
 	}
 	tx, err := dbx.Begin(ctx, p.db)
@@ -199,7 +209,8 @@ func (p *Service) RequestPage(ctx context.Context, a session.Actor, org uuid.UUI
 	if err := checkAuditScope(ctx, tx, a, org); err != nil {
 		return page, err
 	}
-	params := url.Values{"kind": {filter.Kind}, "state": {filter.State}, "actionable": {strconv.FormatBool(filter.Actionable)}}
+	params := url.Values{"kind": {filter.Kind}, "state": {filter.State}, "actionable": {strconv.FormatBool(filter.Actionable)},
+		"q": {filter.Search}, "side": {filter.Side}}
 	scope := "request-page/" + a.ID.String() + "/" + org.String() + "?" + params.Encode()
 	anchor, err := p.parsePageCursor(scope, cursor)
 	if err != nil {
@@ -227,7 +238,7 @@ const actionableStep = `r.state='pending' AND r.expires_at>UTC_TIMESTAMP(6) AND 
 
 func requestRows(ctx context.Context, tx *sql.Tx, a session.Actor, org uuid.UUID, view string, request uuid.UUID, filter *RequestFilter, anchor pageCursor) ([]RequestView, error) {
 	stepScope := `AND (r.kind IN ('bootstrap','assign_child') OR r.initiator_id IS NULL OR r.initiator_id<>?) AND (r.subject_id IS NULL OR r.subject_id<>?)
-		AND (? OR (s.org_id=? AND EXISTS(SELECT 1 FROM admin_duty d WHERE d.org_id=s.org_id AND d.account_id=? AND d.live_slot=1)))`
+		AND (? OR (s.side<>'system' AND s.org_id=? AND EXISTS(SELECT 1 FROM admin_duty d WHERE d.org_id=s.org_id AND d.account_id=? AND d.live_slot=1)))`
 	join := "ON s.request_id=r.id " + stepScope
 	where := "(? OR r.initiator_id=? OR r.subject_id=? OR s.request_id IS NOT NULL)"
 	order := "r.created_at DESC,r.id,s.side"
@@ -257,6 +268,16 @@ func requestRows(ctx context.Context, tx *sql.Tx, a session.Actor, org uuid.UUID
 		where += ` AND (?='' OR r.kind=?) AND (?='' OR ` + requestState + `=?)
 			AND (NOT ? OR (` + actionableStep + `)) AND (r.id>? OR (r.id=? AND CAST(s.side AS CHAR)>?))`
 		args = append(args, filter.Kind, filter.Kind, filter.State, filter.State, filter.Actionable, anchor.After[:], anchor.After[:], anchor.Side)
+		if filter.Search != "" {
+			where += ` AND (EXISTS(SELECT 1 FROM login_identifier i WHERE i.name=? AND i.account_id=r.subject_id AND i.active_slot IS NOT NULL)
+				OR (r.kind='register' AND r.subject_id IS NULL AND (BIN_TO_UUID(r.id)=? OR LOCATE(?,r.requested_display_name)>0)))`
+			normalized := strings.ToLower(filter.Search)
+			args = append(args, normalized, normalized, filter.Search)
+		}
+		if filter.Side != "" {
+			where += ` AND s.side=?`
+			args = append(args, filter.Side)
+		}
 		order, limit = "r.id,CAST(s.side AS CHAR)", pageSize+1
 	}
 	args = append(args, limit)

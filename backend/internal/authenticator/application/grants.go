@@ -20,12 +20,13 @@ type Service struct {
 	db            *sql.DB
 	engine        *engine.Service
 	keys          secret.Fingerprints
+	cipher        secret.PayloadCipher
 	operations    *operation.Store
 	allowLoopback bool
 }
 
-func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, operations *operation.Store, allowLoopback bool) *Service {
-	return &Service{db: db, engine: e, keys: keys, operations: operations, allowLoopback: allowLoopback}
+func New(db *sql.DB, e *engine.Service, keys secret.Fingerprints, cipher secret.PayloadCipher, operations *operation.Store, allowLoopback bool) *Service {
+	return &Service{db: db, engine: e, keys: keys, cipher: cipher, operations: operations, allowLoopback: allowLoopback}
 }
 
 type NewApplication struct {
@@ -37,6 +38,7 @@ type NewApplication struct {
 	Redirect  string    `json:"redirect_uri"`
 	LaunchURI *string   `json:"launch_uri,omitempty"`
 	TTL       uint32    `json:"ttl_seconds"`
+	Preset    string    `json:"directory_preset"`
 	Reason    string    `json:"reason"`
 }
 
@@ -51,8 +53,11 @@ func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key 
 	if in.LaunchURI != nil && config.LaunchURL(*in.LaunchURI, p.allowLoopback) == nil {
 		return operation.Result{}, engine.ErrInput
 	}
+	if in.Preset != "administrative" && in.Preset != "production" {
+		return operation.Result{}, engine.ErrInput
+	}
 	return p.operations.Run(ctx, a.ID.String(), "register_application", key, in, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
-		base, _, err := organization.Lock(ctx, tx, in.Base, true)
+		base, _, err := organization.LockCandidate(ctx, tx, in.Base)
 		if err != nil {
 			return operation.Result{}, err
 		}
@@ -74,6 +79,9 @@ func (p *Service) RegisterApplication(ctx context.Context, a session.Actor, key 
 			return operation.Result{}, err
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO delivery_progress (registration_id,stream_epoch) VALUES (?,?)", id[:], stream[:]); err != nil {
+			return operation.Result{}, err
+		}
+		if err := initializeDirectory(ctx, tx, id, in.Preset); err != nil {
 			return operation.Result{}, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO grant_source (id,registration_id,holder_org_id,kind,granted_by,created_at)
@@ -104,7 +112,7 @@ func (p *Service) Grant(ctx context.Context, a session.Actor, key string, in Gra
 		return operation.Result{}, engine.ErrInput
 	}
 	return p.operations.Run(ctx, a.ID.String(), "grant", key, in, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
-		target, base, err := organization.Lock(ctx, tx, in.Target, true)
+		target, base, err := organization.LockCandidate(ctx, tx, in.Target)
 		if err != nil {
 			return operation.Result{}, err
 		}

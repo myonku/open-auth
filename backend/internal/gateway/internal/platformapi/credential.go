@@ -11,6 +11,7 @@ import (
 
 func (g routes) registerCredentials(register registerRoute) {
 	p := g.platform
+	register("POST "+api+"/credentials/login-alias", writePlatform(g, p.ChangeAlias))
 	register("POST "+api+"/credentials/password", writePlatform(g, p.Credentials.ChangePassword))
 	register("POST "+api+"/credentials/email-verifications", writePlatform(g, p.Credentials.StartEmail))
 	register("POST "+api+"/credentials/email-binding", writePlatform(g, p.Credentials.SetEmail))

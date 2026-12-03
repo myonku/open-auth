@@ -31,6 +31,8 @@ func BusinessError(w http.ResponseWriter, err error) {
 		status, code = http.StatusConflict, "IDEMPOTENCY_CONFLICT"
 	case errors.Is(err, authenticator.ErrVersion):
 		status, code = http.StatusConflict, authenticator.ErrVersion.Error()
+	case errors.Is(err, authenticator.ErrOrganization):
+		status, code = http.StatusConflict, authenticator.ErrOrganization.Error()
 	case errors.Is(err, authenticator.ErrReconcile):
 		status, code = http.StatusConflict, authenticator.ErrReconcile.Error()
 	case errors.Is(err, authenticator.ErrStaleEpoch):

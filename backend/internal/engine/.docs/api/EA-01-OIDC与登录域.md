@@ -13,6 +13,8 @@
 
 ID token用于登录身份验证，aud=client_id；访问token受众=本应用API。默认scope只有openid，不承诺email/profile/offline_access；刷新按受控client策略发放，不超过原中央截止。外部OAuth错误原生返回，业务API JSON规则不污染协议。
 
+平台客户端尝试复用中央 SSO 会话时，引擎复核该会话的账号类型。遇到跨基地账号时，普通授权请求进入登录表单，`prompt=none` 返回 `login_required`。`prompt=login` 直接要求输入凭据。授权码兑换后仍由平台签发门禁校验账号资格。
+
 `authorize` 只为已配置客户端的精确回调处理快登。`open_auth_launch` 要求 `prompt=none` 与 `oa_launch.` 前缀的绑定 nonce。网关提供验证后的平台会话引用，引擎在账号和客户端锁下核验中央会话、账号及客户端所属登记，并在签码事务中核销两分钟的指纹记录。缺失或不一致的会话、目标不符、引用到期或已消费时按静默授权失败处理。应用凭已验证 ID token 的完整 nonce 确认使用了该次引用。 [公开指南](../../../gateway/internal/public/integration/guide.md#从我的应用快速登录)
 
 G专用内部能力：PrepareExchange、Exchange、QueryIssuanceStatus、验证凭据行动。Prepare不消费，Exchange必须重验；返回签发关联与实际响应摘要供G/A核对。不存在无门禁公开token入口或任意用户token签发能力。

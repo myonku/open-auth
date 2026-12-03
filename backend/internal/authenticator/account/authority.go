@@ -26,7 +26,7 @@ func (a Authority) FindLogin(ctx context.Context, name string) (uuid.UUID, error
 	if strings.Contains(name, "@") {
 		return a.findLoginAddress(ctx, name)
 	}
-	err := a.DB.QueryRowContext(ctx, "SELECT id FROM account WHERE login_name=?", name).Scan(&id)
+	err := a.DB.QueryRowContext(ctx, "SELECT account_id FROM login_identifier WHERE name=? AND active_slot IS NOT NULL", name).Scan(&id)
 	return id, err
 }
 
@@ -36,7 +36,7 @@ func (Authority) CheckLogin(ctx context.Context, tx *sql.Tx, name string, id uui
 	if strings.Contains(name, "@") {
 		err = tx.QueryRowContext(ctx, "SELECT account_id FROM email_claim WHERE kind='bound' AND normalized=?", name).Scan(&bound)
 	} else {
-		err = tx.QueryRowContext(ctx, "SELECT id FROM account WHERE login_name=?", name).Scan(&bound)
+		err = tx.QueryRowContext(ctx, "SELECT account_id FROM login_identifier WHERE name=? AND active_slot IS NOT NULL", name).Scan(&bound)
 	}
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && bound != id) {
 		return engine.ErrGrant
@@ -52,6 +52,12 @@ func (Authority) LockAccount(ctx context.Context, tx *sql.Tx, id uuid.UUID) (uin
 		return 0, false, engine.ErrGrant
 	}
 	return epoch, active, err
+}
+
+func (Authority) PlatformLoginEligible(ctx context.Context, tx *sql.Tx, id uuid.UUID) (bool, error) {
+	var eligible bool
+	err := tx.QueryRowContext(ctx, "SELECT kind=? FROM account WHERE id=?", Standard, id[:]).Scan(&eligible)
+	return eligible, err
 }
 
 func (Authority) LockRegistration(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {

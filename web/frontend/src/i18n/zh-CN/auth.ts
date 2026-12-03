@@ -2,11 +2,11 @@ export default {
   alternative: '或',
   signIn: {
     fields: {
-      username: '登录名或已验证邮箱',
+      username: '登录名、别名或已验证邮箱',
       password: '密码',
       rememberUsername: '记住登录名',
     },
-    badCredentials: '登录失败。请检查登录名和密码，或重新发起登录。',
+    badCredentials: '登录失败。请检查登录标识和密码，或重新发起登录。',
     forgotPassword: '忘记密码',
   },
   signOut: {
@@ -62,7 +62,7 @@ export default {
     },
     redeem: {
       title: '设置新密码',
-      done: '密码已设置。可使用登录名或已验证邮箱登录。',
+      done: '密码已设置。可使用登录名、别名或已验证邮箱登录。',
       submit: '设置密码',
     },
     confirmEmail: {

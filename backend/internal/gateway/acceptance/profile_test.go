@@ -75,7 +75,7 @@ func resourceRequest(t *testing.T, client *http.Client, origin, method, path, be
 func TestM3BrandingAndAuditScope(t *testing.T) {
 	f := newM3Fixture(t)
 	a, b := f.register(t, "brand-a"), f.register(t, "brand-b")
-	const branding = "/v1/application/branding"
+	const branding = "/v2/application/branding"
 	req := func(method, path, raw, tag, key, mime string, data []byte) *http.Response {
 		return resourceRequest(t, http.DefaultClient, f.s.origin, method, path, raw, tag, key, mime, data)
 	}

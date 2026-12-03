@@ -33,8 +33,12 @@ func (s *Service) CheckCurrentPassword(ctx context.Context, account uuid.UUID, r
 	if len(rawPassword) > 512 {
 		return PreparedPassword{}, ErrGrant
 	}
-	if err := s.loginLimit(ctx, "reauth:"+account.String(), purpose+":"+account.String()); err != nil {
+	limited, err := s.loginLimit(ctx, "reauth:"+account.String(), "login-name", purpose+":"+account.String())
+	if err != nil {
 		return PreparedPassword{}, err
+	}
+	if limited {
+		return PreparedPassword{}, ErrRateLimit
 	}
 	var proof PreparedPassword
 	if err := s.db.QueryRowContext(ctx, "SELECT password_hash FROM password_credential WHERE account_id=?", account[:]).Scan(&proof.hash); err != nil {

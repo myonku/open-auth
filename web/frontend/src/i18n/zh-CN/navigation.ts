@@ -44,7 +44,7 @@ export default {
   scope: {
     chooseOrganization: '选择履职组织',
     actingOrganization: '履职组织',
-    quickSelect: '快速选择履职组织',
+    quickSelect: '切换履职组织',
     enterOrganization: '进入工作台',
     currentTarget: '当前对象',
     switchOrganization: '更换履职组织',

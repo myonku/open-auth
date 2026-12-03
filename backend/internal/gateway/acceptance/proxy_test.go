@@ -12,7 +12,7 @@ import (
 
 func TestP02RateLimitsUseTrustedClientAddress(t *testing.T) {
 	s := newTestServer(t, "proxy-acceptance")
-	if err := s.platform.Sessions.Initialize(t.Context(), 1, "proxy-admin", testSecret(24)); err != nil {
+	if err := s.platform.Sessions.Initialize(t.Context(), 1, "proxy-admin", "", testSecret(24)); err != nil {
 		t.Fatal(err)
 	}
 	s.settings.HTTP.TrustedProxies = []string{"127.0.0.0/24"}
@@ -83,8 +83,16 @@ func TestP02RateLimitsUseTrustedClientAddress(t *testing.T) {
 	s.rebuild(t)
 	assertStatus(t, login("login-proxy-a", chainA), 429)
 	assertStatus(t, login("login-proxy-b", ipB), 401)
-	exhaust("login-name", "login-proxy-b", 5, 15*time.Minute)
-	assertStatus(t, login("login-proxy-b", "198.51.100.12"), 429)
+	var adminID uuid.UUID
+	if err := s.db.QueryRow(`SELECT account_id FROM system_admin WHERE singleton=1`).Scan(&adminID); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(t, login("proxy-admin", ipB), 401)
+	exhaust("login-account", adminID.String(), 5, 15*time.Minute)
+	assertStatus(t, login("proxy-admin", "198.51.100.12"), 401)
+	if bucketAttempts("login-account", adminID.String()) != 6 {
+		t.Fatal("the account quota did not follow the login across source addresses")
+	}
 	for _, path := range []string{registration, recovery} {
 		assertStatus(t, public(path, chainA), 400)
 		assertStatus(t, public(path, ipB), 400)
@@ -107,5 +115,5 @@ func TestP02RateLimitsUseTrustedClientAddress(t *testing.T) {
 		exhaust("anonymous-http", "127.0.0.1\x00"+path, 30, time.Minute)
 		assertBusinessError(t, public(path, ipB), 429, "RATE_LIMITED")
 	}
-	t.Log("trusted forwarded IPv4/IPv6 sources used separate buckets; direct peers ignored headers; persisted IP and independent login-name limits returned 429")
+	t.Log("trusted IPv4 and IPv6 sources used separate IP buckets; known accounts shared their quota across IPs with the ordinary anonymous denial")
 }

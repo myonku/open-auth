@@ -1,7 +1,6 @@
 import { useRef, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
@@ -9,11 +8,10 @@ import { useTranslation } from 'react-i18next';
 import AuthLayout from '../../layouts/AuthLayout';
 import Field from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
-import { Resource } from '../../components/common/Feedback';
+import OrganizationSelect from '../../components/forms/OrganizationSelect';
 import useMailCode from '../../hooks/useMailCode';
-import { useResource } from '../../hooks/useResource';
 import { statusSeverity } from '../../components/common/StatusChip';
-import type { Organization, Result } from '../../api/management';
+import type { Result } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 
 export default function Register() {
@@ -73,35 +71,20 @@ function Registration({ code }: { code: string }) {
 
 function ApplicationForm({ code, onSuccess }: { code: string; onSuccess: (result: Result, value: string) => void }) {
   const { t } = useTranslation(['auth', 'common']);
-  const directory = useResource<Organization[]>('/registration/organizations');
   const submittedCode = useRef('');
+  const [revision, setRevision] = useState(0);
   return (
-    <Resource query={directory}>{(organizations) => {
-      const bases = new Map(organizations.filter((org) => org.kind === 'base').map((org) => [org.id, org.name]));
-      const departments = organizations.filter((org) => org.kind === 'department');
-      if (!departments.length) return <Alert severity="info">{t('registration.departmentsUnavailable')}</Alert>;
-
-      return (
-        <MutationForm endpoint="/registration/requests" action={t('common:actions.submitApplication')}
-          onSuccess={(result) => onSuccess(result, submittedCode.current)}
-          fields={(data) => {
-            submittedCode.current = text(data, 'code');
-            return { organization_id: text(data, 'department'), display_name: text(data, 'name'), verification_code: submittedCode.current };
-          }}>
-          <Field label={t('common:fields.displayName')} name="name" required autoComplete="name" slotProps={{ htmlInput: { maxLength: 160 } }} />
-          <Field label={t('registration.fields.department')} name="department" select required defaultValue="" slotProps={{ select: { displayEmpty: true } }}>
-            <MenuItem value="" disabled>{t('registration.fields.selectDepartment')}</MenuItem>
-            {departments.map((org) => {
-              const base = bases.get(org.parent_id);
-              return <MenuItem key={org.id} value={org.id}>
-                {base ? t('registration.departmentOption', { base, department: org.name }) : org.name}
-              </MenuItem>;
-            })}
-          </Field>
-          <Field label={t('registration.fields.code')} name="code" defaultValue={code} required autoComplete="off" />
-        </MutationForm>
-      );
-    }}</Resource>
+    <MutationForm endpoint="/registration/requests" action={t('common:actions.submitApplication')}
+      onSuccess={(result) => onSuccess(result, submittedCode.current)} onConflict={() => setRevision((value) => value + 1)}
+      fields={(data) => {
+        submittedCode.current = text(data, 'code');
+        return { organization_id: text(data, 'department'), display_name: text(data, 'name'), verification_code: submittedCode.current };
+      }}>
+      <Field label={t('common:fields.displayName')} name="name" required autoComplete="name" slotProps={{ htmlInput: { maxLength: 160 } }} />
+      <OrganizationSelect key={revision} path="/registration/organization-candidates" label={t('registration.fields.department')}
+        name="department" required />
+      <Field label={t('registration.fields.code')} name="code" defaultValue={code} required autoComplete="off" />
+    </MutationForm>
   );
 }
 

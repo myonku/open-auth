@@ -27,6 +27,7 @@ import { NoteField, option } from '../../components/forms/managementFields';
 import useNotifications from '../../hooks/useNotifications/useNotifications';
 import { useResource } from '../../hooks/useResource';
 import { useCursorPage } from '../../hooks/useCursorPage';
+import { useTextFilter } from '../../hooks/useTextFilter';
 import { useSession } from '../../router/session';
 import { useWorkspace } from '../../router/workspaceContext';
 import { MembershipRequest } from './Account';
@@ -52,8 +53,9 @@ export default function Approvals() {
   const navigate = useNavigate();
   const [kind, setKind] = useState('');
   const [state, setState] = useState('actionable');
+  const search = useTextFilter(160);
   const page = useCursorPage<Approval>(!personal && !requestId ? scoped('requests/page', workspace.actingOrgId, {
-    kind, ...(state === 'actionable' ? { actionable: 'true' } : { state }),
+    kind, q: search.value, ...(state === 'actionable' ? { actionable: 'true' } : { state }),
   }) : null);
   const creating = personal && !me.system_admin && !requestId && params.get('action') === 'create';
   const [result, setResult] = useState<Result>();
@@ -170,6 +172,7 @@ export default function Approvals() {
       <Stack spacing={2}>
         {!personal && <>
           <ApprovalQueues />
+          <Field label={t('approvals.search')} name="q" {...search.field} />
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
             <Field label={t('fields.requestType')} select value={kind} onChange={(event) => setKind(event.target.value)}
               slotProps={{ select: { displayEmpty: true } }}>

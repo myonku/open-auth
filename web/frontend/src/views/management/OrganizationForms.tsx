@@ -7,25 +7,27 @@ import { EMPTY_ID, type DutySummary, type Member, type MemberDetail, type Organi
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import Field, { PasswordField } from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
+import OrganizationSelect, { organizationCandidates } from '../../components/forms/OrganizationSelect';
 import { noneOrId, option, NoteField } from '../../components/forms/managementFields';
 import { useWorkspace } from '../../router/workspaceContext';
 
 interface FormCallbacks {
   onSuccess: (result: Result) => void;
-  onConflict: () => void;
+  onConflict?: () => void;
 }
 
 const childKinds: Record<string, string[]> = { base: ['department'], department: ['subdepartment', 'group'], subdepartment: ['group'] };
 
-export function CreateOrganization({ organizations, parent, ...callbacks }: FormCallbacks & { organizations: Organization[]; parent?: Organization }) {
+export function CreateOrganization({ parent, ...callbacks }: FormCallbacks & { parent?: Organization }) {
   const { t } = useTranslation('management');
   const label = useDomainLabel();
   const { kind: workspace } = useWorkspace();
   const kinds = parent ? childKinds[parent.kind] ?? [] : ['base', 'department', 'subdepartment', 'group'];
   const [kind, setKind] = useState(kinds[0]);
+  const [revision, setRevision] = useState(0);
   const isBase = kind === 'base';
   return (
-    <MutationForm {...callbacks} endpoint="/management/organizations"
+    <MutationForm {...callbacks} endpoint="/management/organizations" onConflict={() => { setRevision((value) => value + 1); callbacks.onConflict?.(); }}
       action={t(isBase ? 'organizations.organization.inviteFirstAdmin' : 'organizations.actions.createOrganization')} lookupReceipt
       fields={(data) => ({
         kind, name: text(data, 'name'),
@@ -37,9 +39,8 @@ export function CreateOrganization({ organizations, parent, ...callbacks }: Form
       </Field>
       <Field label={t('organizations.organization.name')} name="name" required slotProps={{ htmlInput: { maxLength: 160 } }} />
       {workspace === 'system' && !parent && !isBase && (
-        <Field key={kind} label={t('organizations.organization.parent')} name="parent" select required defaultValue="">
-          {organizations.filter((org) => org.state === 'active' && childKinds[org.kind]?.includes(kind)).map((org) => option(org.id, org.name))}
-        </Field>
+        <OrganizationSelect key={kind + ':' + revision} label={t('organizations.organization.parent')} name="parent" required
+          path={organizationCandidates('create_organization', { child_kind: kind })} />
       )}
       <Field label={t('organizations.organization.candidate')} name="candidate" required />
       {isBase && <FormControlLabel control={<Checkbox name="membership" />} label={t('organizations.organization.initialMembership')} />}
@@ -65,14 +66,16 @@ export function EditOrganization({ org, archive, ...callbacks }: FormCallbacks &
   );
 }
 
-export function CreateAccount({ organizations, org, ...callbacks }: FormCallbacks & { organizations: Organization[]; org: string }) {
+export function CreateAccount({ org, ...callbacks }: FormCallbacks & { org: string }) {
   const { t } = useTranslation(['management', 'common']);
   const { kind: workspace } = useWorkspace();
   const global = workspace === 'system' && org === EMPTY_ID;
   const [kind, setKind] = useState('standard');
+  const [revision, setRevision] = useState(0);
   const crossBase = kind === 'cross_base';
   return (
     <MutationForm {...callbacks} endpoint="/management/accounts" action={t('organizations.account.createPending')} lookupReceipt
+      onConflict={() => { setRevision((value) => value + 1); callbacks.onConflict?.(); }}
       fields={(data) => ({
         display_name: text(data, 'name'), email: text(data, 'email'), reason: text(data, 'reason'),
         acting_org_id: global ? noneOrId(data, 'org') : org,
@@ -85,10 +88,8 @@ export function CreateAccount({ organizations, org, ...callbacks }: FormCallback
         </Field>
       )}
       {global && !crossBase && (
-        <Field label={t('organizations.account.membership')} name="org" select defaultValue="" slotProps={{ select: { displayEmpty: true } }}>
-          {option('', t('organizations.account.noMembership'))}
-          {organizations.filter((org) => org.state === 'active').map((org) => option(org.id, org.name))}
-        </Field>
+        <OrganizationSelect key={revision} label={t('organizations.account.membership')} name="org"
+          emptyLabel={t('organizations.account.noMembership')} path={organizationCandidates('create_account')} />
       )}
       <Field label={t('common:fields.displayName')} name="name" required slotProps={{ htmlInput: { maxLength: 160 } }} />
       {!crossBase && <Field label={t('organizations.account.optionalEmail')} type="email" name="email" />}
@@ -128,20 +129,21 @@ export function ChangeMember({ member, org, ...callbacks }: FormCallbacks & { me
   );
 }
 
-export function AssignMember({ member, children, ...callbacks }: FormCallbacks & { member: Member; children: Organization[] }) {
+export function AssignMember({ member, ...callbacks }: FormCallbacks & { member: Member }) {
   const { t } = useTranslation('management');
   const { actingOrgId } = useWorkspace();
+  const [revision, setRevision] = useState(0);
   return (
     <MutationForm {...callbacks} endpoint="/management/membership-requests" action={t('organizations.membership.submitAssignment')} lookupReceipt
+      onConflict={() => { setRevision((value) => value + 1); callbacks.onConflict?.(); }}
       fields={(data) => ({
         kind: 'assign_child', acting_org_id: actingOrgId, target_org_id: noneOrId(data, 'target'),
         old_membership_id: member.membership_id, reason: text(data, 'reason'),
       })}>
       <Typography>{t('fields.personReference', { displayName: member.display_name, loginName: member.login_name })}</Typography>
       <Typography variant="body2">{t('workspace.memberAssignment')}</Typography>
-      <Field label={t('organizations.membership.receivingOrganization')} name="target" select required defaultValue="">
-        {children.map((org) => option(org.id, org.name))}
-      </Field>
+      <OrganizationSelect key={revision} label={t('organizations.membership.receivingOrganization')} name="target" required
+        path={organizationCandidates('assign_child', { acting_org_id: actingOrgId, membership_id: member.membership_id })} />
       <NoteField />
     </MutationForm>
   );

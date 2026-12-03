@@ -28,7 +28,8 @@ export default function DutyMenu() {
       slotProps={{ list: { 'aria-label': label } }}>
       {me.duties.map((duty) => (
         <MenuItem key={duty.organization_id} component={Link} to={orgPath(duty.organization_id)}
-          selected={duty.organization_id === actingOrgId} onClick={() => setAnchor(null)}>
+          selected={duty.organization_id === actingOrgId} onClick={() => setAnchor(null)}
+          sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere', maxWidth: '85vw', display: 'block' }}>
           {duty.name}
         </MenuItem>
       ))}

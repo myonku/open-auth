@@ -8,7 +8,7 @@ Import-Module (Join-Path $root 'scripts/dev/environment.psm1')
 $EnvFile = Get-DevelopmentEnvPath $EnvFile
 $compose = Get-DevelopmentComposeArgs $EnvFile
 $schema = Join-Path $root 'schemas/mysql'
-$expectedVersion = '8'
+$expectedVersion = '10'
 
 Invoke-WithDevelopmentEnvironment $EnvFile {
     param($settings)

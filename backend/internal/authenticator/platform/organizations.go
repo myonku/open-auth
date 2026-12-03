@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
+	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/entitlement"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
@@ -44,7 +45,7 @@ func (p *Service) CreateOrganization(ctx context.Context, a session.Actor, key s
 			if in.InitialMembership {
 				return operation.Result{}, engine.ErrInput
 			}
-			parent, b, err := organization.Lock(ctx, tx, in.Parent, true)
+			parent, b, err := organization.LockCandidate(ctx, tx, in.Parent)
 			if err != nil {
 				return operation.Result{}, err
 			}
@@ -96,7 +97,7 @@ func (p *Service) CreateOrganization(ctx context.Context, a session.Actor, key s
 			if err := operation.Audit(ctx, tx, a.ID, id, in.Candidate, uuid.Nil, op, "invite_base", in.Reason); err != nil {
 				return operation.Result{}, err
 			}
-			return operation.Result{ID: req, State: "pending"}, nil
+			return operation.Result{ID: req, State: "pending"}, directory.Publish(ctx, tx, op, id)
 		}
 		if err := organization.AddDuty(ctx, tx, in.Candidate, id); err != nil {
 			return operation.Result{}, err
@@ -104,7 +105,7 @@ func (p *Service) CreateOrganization(ctx context.Context, a session.Actor, key s
 		if err := operation.Audit(ctx, tx, a.ID, id, in.Candidate, uuid.Nil, op, "create_organization", in.Reason); err != nil {
 			return operation.Result{}, err
 		}
-		return operation.Result{ID: id, State: state}, nil
+		return operation.Result{ID: id, State: state}, directory.Publish(ctx, tx, op, id, directory.AffectedPerson{ID: in.Candidate})
 	})
 }
 
@@ -147,6 +148,7 @@ func (p *Service) ChangeMembership(ctx context.Context, a session.Actor, key str
 			return operation.Result{}, err
 		}
 		id := in.End
+		affected := directory.AffectedPerson{ID: in.Account}
 		if id != uuid.Nil {
 			account, target, err := organization.Membership(ctx, tx, id)
 			if err != nil {
@@ -158,6 +160,7 @@ func (p *Service) ChangeMembership(ctx context.Context, a session.Actor, key str
 			if err := organization.EndMembership(ctx, tx, id); err != nil {
 				return operation.Result{}, err
 			}
+			affected.FormerOrganization = org.ID
 		} else {
 			if _, err := tx.ExecContext(ctx, "UPDATE account SET home_base_id=? WHERE id=? AND home_base_id IS NULL", base[:], in.Account[:]); err != nil {
 				return operation.Result{}, err
@@ -170,7 +173,10 @@ func (p *Service) ChangeMembership(ctx context.Context, a session.Actor, key str
 		if err := entitlement.PublishAccountChanges(ctx, tx, before, op, in.Account, base, apps); err != nil {
 			return operation.Result{}, err
 		}
-		return operation.Result{ID: id, State: "completed"}, operation.Audit(ctx, tx, a.ID, org.ID, in.Account, uuid.Nil, op, "change_membership", in.Reason)
+		if err := operation.Audit(ctx, tx, a.ID, org.ID, in.Account, uuid.Nil, op, "change_membership", in.Reason); err != nil {
+			return operation.Result{}, err
+		}
+		return operation.Result{ID: id, State: "completed"}, directory.Publish(ctx, tx, op, uuid.Nil, affected)
 	})
 }
 
@@ -197,7 +203,31 @@ func (p *Service) ChangeOrganization(ctx context.Context, a session.Actor, id uu
 		if err != nil {
 			return operation.Result{}, err
 		}
-		if err := session.LockActor(ctx, tx, a); err != nil {
+		var affected []directory.AffectedPerson
+		locked := []uuid.UUID{a.ID}
+		if in.Archive {
+			rows, err := tx.QueryContext(ctx, `SELECT account_id FROM admin_duty WHERE org_id=? AND live_slot=1`, id[:])
+			if err != nil {
+				return operation.Result{}, err
+			}
+			for rows.Next() {
+				var holder uuid.UUID
+				if err := rows.Scan(&holder); err != nil {
+					rows.Close()
+					return operation.Result{}, err
+				}
+				locked = append(locked, holder)
+				affected = append(affected, directory.AffectedPerson{ID: holder, FormerOrganization: id, FormerDuty: true})
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return operation.Result{}, err
+			}
+		}
+		if err := account.LockAll(ctx, tx, locked...); err != nil {
+			return operation.Result{}, err
+		}
+		if err := session.RecheckActor(ctx, tx, a); err != nil {
 			return operation.Result{}, err
 		}
 		if !a.System && in.Org != org.Parent && (in.Archive || in.Org != org.ID) {
@@ -260,7 +290,10 @@ func (p *Service) ChangeOrganization(ctx context.Context, a session.Actor, id uu
 		} else if _, err := tx.ExecContext(ctx, "UPDATE organization SET name=?,version=version+1 WHERE id=?", in.Name, id[:]); err != nil {
 			return operation.Result{}, err
 		}
-		return operation.Result{ID: id, State: newState}, operation.Audit(ctx, tx, a.ID, in.Org, uuid.Nil, uuid.Nil, op, "change_organization", in.Reason)
+		if err := operation.Audit(ctx, tx, a.ID, in.Org, uuid.Nil, uuid.Nil, op, "change_organization", in.Reason); err != nil {
+			return operation.Result{}, err
+		}
+		return operation.Result{ID: id, State: newState}, directory.Publish(ctx, tx, op, id, affected...)
 	})
 }
 
@@ -344,6 +377,10 @@ func (p *Service) ChangeDuty(ctx context.Context, a session.Actor, key string, i
 		if err := entitlement.PublishAccountChanges(ctx, tx, newEligibility, op, in.Account, base, apps); err != nil {
 			return operation.Result{}, err
 		}
-		return operation.Result{ID: org.ID, State: "completed"}, operation.Audit(ctx, tx, a.ID, in.Org, in.Account, uuid.Nil, op, "change_duty", in.Reason)
+		if err := operation.Audit(ctx, tx, a.ID, in.Org, in.Account, uuid.Nil, op, "change_duty", in.Reason); err != nil {
+			return operation.Result{}, err
+		}
+		return operation.Result{ID: org.ID, State: "completed"}, directory.Publish(ctx, tx, op, uuid.Nil,
+			directory.AffectedPerson{ID: in.Account}, directory.AffectedPerson{ID: outgoing, FormerOrganization: org.ID, FormerDuty: true})
 	})
 }

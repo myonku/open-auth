@@ -15,7 +15,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { EMPTY_ID, type DirectoryNode, type Organization, type Profile, type Relation, type RosterPage } from '../../api/management';
+import { EMPTY_ID, type DirectoryNode, type Profile, type Relation, type RosterPage } from '../../api/management';
 import { useDomainLabel } from '../../i18n/useDomainLabel';
 import { Resource } from '../../components/common/Feedback';
 import PageContainer from '../../components/common/PageContainer';
@@ -23,14 +23,18 @@ import Section from '../../components/common/Section';
 import StatusChip from '../../components/common/StatusChip';
 import Field from '../../components/forms/Field';
 import MutationForm, { text } from '../../components/forms/MutationForm';
+import LoginAliasForm from '../../components/forms/LoginAliasForm';
+import OrganizationSelect, { organizationCandidates, relationLabel } from '../../components/forms/OrganizationSelect';
 import { noneOrId, option, NoteField } from '../../components/forms/managementFields';
 import { useResource } from '../../hooks/useResource';
 import { useSession } from '../../router/session';
+import useNotifications from '../../hooks/useNotifications/useNotifications';
 import ProfileSection from './ProfileSection';
 
 export default function Account() {
   const { t } = useTranslation(['management', 'common', 'navigation', 'auth']);
   const { me, reload: reloadSession } = useSession();
+  const notifications = useNotifications();
   const title = t('navigation:pages.profile');
   const profile = useResource<Profile>('/profile');
   const base = useResource<DirectoryNode[]>(me.base_id === EMPTY_ID ? null : '/management/directory/' + me.base_id + '/path');
@@ -46,6 +50,7 @@ export default function Account() {
             <StatusChip state={me.state} />{me.frozen && <StatusChip state="frozen" />}
           </Stack>}>
             <Typography color="text.secondary">{t('account.loginName', { loginName: me.login_name })}</Typography>
+            {(me.system_admin || me.kind === 'cross_base') && <Typography>{t('common:fields.loginAlias')} · {me.login_alias || '—'}</Typography>}
             <Resource query={profile} loadingShape="fields">{(data) => <ProfileSection
               key={JSON.stringify([data.display_name, data.phone])} profile={data} refreshing={profile.loading} reloadProfile={profile.reload} />}
             </Resource>
@@ -59,6 +64,12 @@ export default function Account() {
               </Stack>
             )}
           </Section>
+          {!me.system_admin && me.kind === 'standard' && <Section title={t('common:fields.loginAlias')}>
+            <Box sx={{ maxWidth: '40rem' }}>
+              <LoginAliasForm key={me.version} endpoint="/credentials/login-alias" alias={me.login_alias} version={me.version} onConflict={refresh}
+                onSuccess={() => { refresh(); notifications.show(t('account.aliasSaved'), { severity: 'success', autoHideDuration: 3000 }); }} />
+            </Box>
+          </Section>}
         </Stack>
         {!me.system_admin && (
           <Stack spacing={2}>
@@ -156,43 +167,37 @@ export function MembershipRequest({ onSuccess }: { onSuccess: (id: string) => vo
   const { t } = useTranslation(['management', 'common']);
   const label = useDomainLabel();
   const { me } = useSession();
-  const directory = useResource<Organization[]>('/management/directory');
   const [kind, setKind] = useState('join');
+  const [source, setSource] = useState('');
+  const [revision, setRevision] = useState(0);
   const member = kind === 'transfer' || kind === 'leave';
   const target = kind === 'join' || kind === 'transfer';
 
   return (
     <Stack spacing={2}>
-      <Field label={t('fields.requestType')} select value={kind} onChange={(event) => setKind(event.target.value)}>
+      <Field label={t('fields.requestType')} select value={kind} onChange={(event) => { setKind(event.target.value); setSource(''); }}>
         {['join', 'transfer', 'leave', 'resign'].map((type) => option(type, label(type)))}
       </Field>
-      <Resource query={target ? directory : { data: [], loading: false, reload: directory.reload }}>
-        {(organizations) => (
-          <MutationForm key={kind} endpoint="/management/membership-requests" action={t('common:actions.submitApplication')} lookupReceipt
-            confirm={member ? t('account.request.changeConfirm') : undefined}
-            onSuccess={(result) => onSuccess(result.id)} fields={(data) => ({
-              kind, target_org_id: noneOrId(data, 'target'), old_membership_id: noneOrId(data, 'old'),
-              duty_id: noneOrId(data, 'duty'), reason: text(data, 'reason'),
-            })}>
-            {member && (
-              <Field label={t('account.request.previousMembership')} name="old" select required defaultValue="">
-                {me.memberships.map((relation) => option(relation.id, relation.name))}
-              </Field>
-            )}
-            {target && (
-              <Field label={t('fields.targetOrganization')} name="target" select required defaultValue="">
-                {organizations.map((org) => option(org.id, org.name))}
-              </Field>
-            )}
-            {kind === 'resign' && (
-              <Field label={t('account.request.departingDuty')} name="duty" select required defaultValue="">
-                {me.duties.map((relation) => option(relation.id, relation.name))}
-              </Field>
-            )}
-            <NoteField />
-          </MutationForm>
+      <MutationForm key={kind} endpoint="/management/membership-requests" action={t('common:actions.submitApplication')} lookupReceipt
+        confirm={member ? t('account.request.changeConfirm') : undefined} disabled={member && !source}
+        onConflict={() => setRevision((value) => value + 1)} onSuccess={(result) => onSuccess(result.id)} fields={(data) => ({
+          kind, target_org_id: noneOrId(data, 'target'), old_membership_id: noneOrId(data, 'old'),
+          duty_id: noneOrId(data, 'duty'), reason: text(data, 'reason'),
+        })}>
+        {member && (
+          <Field label={t('account.request.previousMembership')} name="old" select required value={source} onChange={(event) => setSource(event.target.value)}>
+            {me.memberships.map((relation) => option(relation.id, relationLabel(relation, me.memberships)))}
+          </Field>
         )}
-      </Resource>
+        {target && (!member || source) && <OrganizationSelect key={source + ':' + revision} name="target" required label={t('fields.targetOrganization')}
+          path={organizationCandidates(kind, member ? { membership_id: source } : undefined)} />}
+        {kind === 'resign' && (
+          <Field label={t('account.request.departingDuty')} name="duty" select required defaultValue="">
+            {me.duties.map((relation) => option(relation.id, relationLabel(relation, me.duties)))}
+          </Field>
+        )}
+        <NoteField />
+      </MutationForm>
     </Stack>
   );
 }

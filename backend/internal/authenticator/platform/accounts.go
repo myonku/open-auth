@@ -9,6 +9,7 @@ import (
 	"open-auth/internal/authenticator"
 	"open-auth/internal/authenticator/account"
 	"open-auth/internal/authenticator/credential"
+	"open-auth/internal/authenticator/directory"
 	"open-auth/internal/authenticator/entitlement"
 	"open-auth/internal/authenticator/operation"
 	"open-auth/internal/authenticator/organization"
@@ -49,7 +50,7 @@ func (p *Service) CreateAccount(ctx context.Context, a session.Actor, key string
 	return p.Operations.Run(ctx, a.ID.String(), "create_account", key, in, func(ctx context.Context, tx *sql.Tx, op uuid.UUID) (operation.Result, error) {
 		var base uuid.UUID
 		if in.Org != uuid.Nil {
-			_, b, err := organization.Lock(ctx, tx, in.Org, true)
+			_, b, err := organization.LockCandidate(ctx, tx, in.Org)
 			if err != nil {
 				return operation.Result{}, err
 			}
@@ -73,7 +74,7 @@ func (p *Service) CreateAccount(ctx context.Context, a session.Actor, key string
 		if err := operation.Audit(ctx, tx, a.ID, in.Org, result.ID, uuid.Nil, op, "create_account", in.Reason); err != nil {
 			return operation.Result{}, err
 		}
-		return result, nil
+		return result, directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: result.ID})
 	})
 }
 
@@ -221,6 +222,13 @@ func (p *Service) ChangeStatus(ctx context.Context, a session.Actor, id uuid.UUI
 				return operation.Result{}, err
 			}
 		}
-		return operation.Result{ID: id, State: in.State}, operation.Audit(ctx, tx, a.ID, in.Org, id, uuid.Nil, op, "change_account_status", in.Reason)
+		result := operation.Result{ID: id, State: in.State}
+		if err := operation.Audit(ctx, tx, a.ID, in.Org, id, uuid.Nil, op, "change_account_status", in.Reason); err != nil {
+			return result, err
+		}
+		if state == in.State && frozen == in.Frozen {
+			return result, nil
+		}
+		return result, directory.Publish(ctx, tx, op, uuid.Nil, directory.AffectedPerson{ID: id})
 	})
 }

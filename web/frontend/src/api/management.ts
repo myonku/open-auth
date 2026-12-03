@@ -1,9 +1,10 @@
 export const EMPTY_ID = '00000000-0000-0000-0000-000000000000';
 
-export interface Relation { id: string; organization_id: string; name: string }
+export interface Relation { id: string; organization_id: string; name: string; ancestor_path: string }
 export interface Person { id: string; display_name: string; login_name: string; state: string; frozen: boolean; version: string }
 export interface Me extends Person {
   email: string; phone: string; system_admin: boolean; base_id: string; navigation_scope: string;
+  login_alias: string; kind: AccountKind;
   duties: Relation[]; memberships: Relation[];
 }
 export interface Organization { id: string; parent_id: string; name: string; kind: string; state: string; version: string }
@@ -12,11 +13,12 @@ export interface OrganizationDetail extends Organization {
   bootstrap?: { id: string; state: string; candidate_accepted_at?: string };
 }
 export interface DirectoryNode extends Organization { has_children: boolean }
+export interface OrganizationCandidate { id: string; name: string; ancestor_path: string; ambiguous: boolean }
 export interface CursorPage<T> { data: T[]; next_cursor?: string }
 export type DirectoryPage = CursorPage<DirectoryNode>;
 export interface DutySummary { id: string; display_name: string }
 export type AccountKind = 'standard' | 'cross_base';
-export interface Member extends Person { membership_id: string; kind?: AccountKind }
+export interface Member extends Person { membership_id: string; kind?: AccountKind; login_alias?: string; phone?: string; email?: string }
 export interface MemberDetail extends Member { base_id: string; can_manage: boolean; activation_channel?: 'email' | 'in_person' }
 export interface PendingActivation extends Person {
   kind: AccountKind; activation_state: string; channel?: string;
@@ -64,6 +66,14 @@ export interface Delivery {
   event_acked_seq: string; reconciled_seq: string;
   needs_reconcile: boolean; oldest_pending_at?: string; unconfirmed_closure: boolean;
   instances: { instance_name: string; last_heartbeat: string; credential_version: string; connected: boolean }[];
+}
+export const directoryPresets = ['administrative', 'production'] as const;
+export type DirectoryPreset = typeof directoryPresets[number];
+export interface ApplicationDirectoryPolicy {
+  preset: DirectoryPreset | 'legacy'; permission: 'none' | 'mirror' | 'lookup'; local_accounts: 'disabled' | 'maintenance' | 'unmapped';
+  scope_version: string; epoch: string; ready: boolean; root_ids: string[]; include_duties: boolean;
+  snapshot_watermark?: string; source_ack: string; source_pending: string; acked_seq: string; delivered_seq: string;
+  lag_seconds: number; last_ack_at?: string;
 }
 export interface AuditEntry {
   id: string; occurred_at: string; actor_id?: string; subject_id?: string; scope_org_id?: string;

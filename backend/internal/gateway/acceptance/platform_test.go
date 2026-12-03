@@ -27,10 +27,10 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 	ctx := t.Context()
 	const oldAdmin = "first-admin"
 	adminPassword := testSecret(24)
-	if err := p.Sessions.Initialize(ctx, 1, oldAdmin, adminPassword); err != nil {
+	if err := p.Sessions.Initialize(ctx, 1, oldAdmin, "", adminPassword); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Sessions.Initialize(ctx, 1, oldAdmin, adminPassword); err != nil {
+	if err := p.Sessions.Initialize(ctx, 1, oldAdmin, "", adminPassword); err != nil {
 		t.Fatal(err)
 	}
 	if count(t, db, "SELECT COUNT(*) FROM system_admin") != 1 || count(t, db, "SELECT COUNT(*) FROM password_credential WHERE hash_version=1") != 1 {
@@ -175,7 +175,7 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 		var out operation.Result
 		requestJSON(t, admin, origin, "POST", "/v1/management/registrations", "", map[string]any{
 			"base_id": base, "app_key": key, "name": "App " + key, "client_id": "client-" + key, "audience": "api-" + key, "redirect_uri": origin + "/cb/" + key,
-			"ttl_seconds": 86400, "reason": "登记验收应用",
+			"ttl_seconds": 86400, "directory_preset": "production", "reason": "登记验收应用",
 		}, &out, 200)
 		return out
 	}
@@ -223,11 +223,11 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 		t.Fatal("B issued tokens without a use source")
 	}
 	var admission access.Admission
-	requestAdmission(t, origin, "/v1/application/admissions", appA.AppCredential, map[string]string{"access_token": token.AccessToken}, &admission, 200)
+	requestAdmission(t, origin, "/v2/application/admissions", appA.AppCredential, map[string]string{"access_token": token.AccessToken}, &admission, 200)
 	requestJSON(t, workerBrowser, origin, "POST", "/v1/platform/logout", "", map[string]string{}, nil, 204)
 	requestJSON(t, workerBrowser, origin, "GET", "/v1/management/me", "", nil, nil, 401)
 	var renewed access.Admission
-	requestAdmission(t, origin, "/v1/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": admission.Reference}, &renewed, 200)
+	requestAdmission(t, origin, "/v2/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": admission.Reference}, &renewed, 200)
 	if renewed.Subject != admission.Subject || renewed.Reference == admission.Reference {
 		t.Fatal("invalid renewed admission")
 	}
@@ -239,11 +239,11 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 	revoke(root.ID, 403)
 	revoke(branch.ID, 200)
 	var stillAllowed access.Admission
-	requestAdmission(t, origin, "/v1/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": renewed.Reference}, &stillAllowed, 200)
+	requestAdmission(t, origin, "/v2/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": renewed.Reference}, &stillAllowed, 200)
 	revoke(direct.ID, 200)
-	requestAdmission(t, origin, "/v1/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": stillAllowed.Reference}, nil, 403)
+	requestAdmission(t, origin, "/v2/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": stillAllowed.Reference}, nil, 403)
 	grant(baseAdmin, base, department, root.ID, "distribution")
-	requestAdmission(t, origin, "/v1/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": stillAllowed.Reference}, nil, 403)
+	requestAdmission(t, origin, "/v2/application/admissions/renew", appA.AppCredential, map[string]string{"admission_ref": stillAllowed.Reference}, nil, 403)
 	if count(t, db, "SELECT COUNT(*) FROM outbox_event WHERE event_type='access_revoked'") != 1 {
 		t.Fatal("immediate revocation did not persist exactly one change for the known app subject")
 	}
@@ -453,10 +453,10 @@ func TestIdentityAndPlatformSessions(t *testing.T) {
 	}
 
 	admin2 := testSecret(24)
-	if err := p.Sessions.Initialize(ctx, 2, "recovered-admin", admin2); err != nil {
+	if err := p.Sessions.Initialize(ctx, 2, "recovered-admin", "", admin2); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Sessions.Initialize(ctx, 1, oldAdmin, adminPassword); !errors.Is(err, authenticator.ErrConflict) {
+	if err := p.Sessions.Initialize(ctx, 1, oldAdmin, "", adminPassword); !errors.Is(err, authenticator.ErrConflict) {
 		t.Fatal("older recovery inputs accepted", err)
 	}
 	requestJSON(t, admin, origin, "GET", "/v1/management/me", "", nil, nil, 401)

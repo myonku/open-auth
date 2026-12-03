@@ -38,7 +38,7 @@ func newM3Fixture(t *testing.T) m3Fixture {
 	t.Helper()
 	s := newTestServer(t, "m3-acceptance")
 	adminPassword := testSecret(24)
-	if err := s.platform.Sessions.Initialize(t.Context(), 1, "acceptance-admin", adminPassword); err != nil {
+	if err := s.platform.Sessions.Initialize(t.Context(), 1, "acceptance-admin", "", adminPassword); err != nil {
 		t.Fatal(err)
 	}
 	admin := newBrowser(t)
@@ -73,7 +73,7 @@ func (f m3Fixture) register(t *testing.T, key string) operation.Result {
 	var out operation.Result
 	requestJSON(t, f.admin, f.s.origin, "POST", "/v1/management/registrations", "", map[string]any{
 		"base_id": f.owner.Base, "app_key": key, "name": "M3 " + key, "client_id": "m3-" + key, "audience": "api-" + key,
-		"redirect_uri": f.s.origin + "/callback/" + key, "ttl_seconds": 172800, "reason": "Register M3 application",
+		"redirect_uri": f.s.origin + "/callback/" + key, "ttl_seconds": 172800, "directory_preset": "production", "reason": "Register M3 application",
 	}, &out, 200)
 	return out
 }
@@ -98,7 +98,7 @@ func (f m3Fixture) oauth(t *testing.T, name, secret string) oauth2.Config {
 	return oauth2.Config{ClientID: "m3-" + name, ClientSecret: secret, RedirectURL: f.s.origin + "/callback/" + name, Scopes: []string{"openid"}, Endpoint: p.Endpoint()}
 }
 
-func (f m3Fixture) admit(t *testing.T, app operation.Result, name string) appinbox.Admission {
+func (f m3Fixture) applicationToken(t *testing.T, app operation.Result, name string) string {
 	t.Helper()
 	client := f.oauth(t, name, app.OIDCSecret)
 	v := oauth2.GenerateVerifier()
@@ -115,8 +115,13 @@ func (f m3Fixture) admit(t *testing.T, app operation.Result, name string) appinb
 	if err != nil {
 		t.Fatal(err)
 	}
+	return token.AccessToken
+}
+
+func (f m3Fixture) admit(t *testing.T, app operation.Result, name string) appinbox.Admission {
+	t.Helper()
 	var admitted appinbox.Admission
-	requestAdmission(t, f.s.origin, "/v1/application/admissions", app.AppCredential, map[string]string{"access_token": token.AccessToken}, &admitted, 200)
+	requestAdmission(t, f.s.origin, "/v2/application/admissions", app.AppCredential, map[string]string{"access_token": f.applicationToken(t, app, name)}, &admitted, 200)
 	return admitted
 }
 
@@ -136,16 +141,24 @@ func (f m3Fixture) freeze(t *testing.T, frozen bool, status int) {
 
 func appCall(t *testing.T, s *testServer, credential, method, path string, body any, out any, status int) {
 	t.Helper()
+	appCallAt(t, s.origin, "/v2/application", credential, method, path, body, out, status)
+}
+
+func appCallAt(t *testing.T, origin, prefix, credential, method, path string, body any, out any, status int) {
+	t.Helper()
 	var data []byte
 	if body != nil {
 		data, _ = json.Marshal(body)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), method, s.origin+"/v1/application"+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(t.Context(), method, origin+prefix+path, bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+credential)
+	if prefix == "/v2/application" && path == "/admissions" {
+		req.Header.Set("Idempotency-Key", uuid.NewString())
+	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -185,10 +198,10 @@ func TestM3DeliveryAcrossTwoApplicationInstances(t *testing.T) {
 	var sessionLock sync.RWMutex
 	var beforeAck, beforeBaselineAck func()
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if beforeBaselineAck != nil && r.URL.Path == "/v1/application/events/reconcile/ack" {
+		if beforeBaselineAck != nil && r.URL.Path == "/v2/application/events/reconcile/ack" {
 			beforeBaselineAck()
 		}
-		if beforeAck != nil && r.URL.Path == "/v1/application/events/ack" {
+		if beforeAck != nil && r.URL.Path == "/v2/application/events/ack" {
 			copy, err := r.GetBody()
 			if err != nil {
 				return nil, err
@@ -539,7 +552,12 @@ func TestM3CredentialLifecycle(t *testing.T) {
 	admitKey := uuid.NewString()
 	callAdmit := func(credential, key string) *http.Response {
 		data, _ := json.Marshal(proof)
-		return resourceRequest(t, http.DefaultClient, f.s.origin, "POST", "/v1/application/admissions", credential, "", key, "application/json", data)
+		return resourceRequest(t, http.DefaultClient, f.s.origin, "POST", "/v2/application/admissions", credential, "", key, "application/json", data)
+	}
+	assertBusinessError(t, callAdmit(newApp.AppCredential, ""), 400, "INVALID_REQUEST")
+	assertBusinessError(t, callAdmit(newApp.AppCredential, "bad key!"), 400, "INVALID_REQUEST")
+	if count(t, f.s.db, "SELECT COUNT(*) FROM admission WHERE registration_id=?", a.ID[:]) != 0 {
+		t.Fatal("an invalid idempotency key created an admission")
 	}
 	readJSONResponse(t, callAdmit(newApp.AppCredential, admitKey), &admitted, 200)
 	readJSONResponse(t, callAdmit(newApp.AppCredential, admitKey), &again, 200)
@@ -548,23 +566,20 @@ func TestM3CredentialLifecycle(t *testing.T) {
 	}
 	proof["ttl_seconds"] = 121
 	assertBusinessError(t, callAdmit(newApp.AppCredential, admitKey), 409, "IDEMPOTENCY_CONFLICT")
-	readJSONResponse(t, callAdmit(newApp.AppCredential, ""), &again, 200)
-	if again.Reference == admitted.Reference {
-		t.Fatal("keyless v1 admission unexpectedly reused the keyed result")
-	}
+	proof["ttl_seconds"] = 120
 	assertBusinessError(t, callAdmit(testSecret(32), admitKey), 401, "APP_CREDENTIAL_INVALID")
 	other := f.register(t, "credential-scope")
 	assertBusinessError(t, callAdmit(other.AppCredential, admitKey), 403, "ACCESS_DENIED")
 	proof["access_token"] = "invalid-user-proof"
 	assertBusinessError(t, callAdmit(newApp.AppCredential, admitKey), 401, "USER_PROOF_INVALID")
+	proof["access_token"] = token.AccessToken
 	appCall(t, f.s, newApp.AppCredential, "POST", "/admissions/renew", map[string]string{"admission_ref": admitted.Reference}, &renewed, 200)
-	res = resourceRequest(t, http.DefaultClient, f.s.origin, "POST", "/v1/application/admissions/"+admitted.Reference+"/renew", newApp.AppCredential, "", "", "", nil)
-	readJSONResponse(t, res, &retry, 200)
+	appCall(t, f.s, newApp.AppCredential, "POST", "/admissions/renew", map[string]string{"admission_ref": admitted.Reference}, &retry, 200)
 	if renewed.Reference != retry.Reference || renewed.Reference == admitted.Reference {
 		t.Fatal("renewal retry forked the session")
 	}
 	badRenew, _ := json.Marshal(map[string]string{"admission_ref": admitted.Reference})
-	assertBusinessError(t, resourceRequest(t, http.DefaultClient, f.s.origin, "POST", "/v1/application/admissions/renew", other.AppCredential,
+	assertBusinessError(t, resourceRequest(t, http.DefaultClient, f.s.origin, "POST", "/v2/application/admissions/renew", other.AppCredential,
 		"", "", "application/json", badRenew), 403, "ACCESS_DENIED")
 	f.lifecycle(t, a.ID, "", "cancel_close", "7", nil, 200)
 	sqlExec(t, f.s.db, "UPDATE app_registration SET credential_expires_at=TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(6)) WHERE id=?", a.ID[:])
@@ -616,12 +631,12 @@ func TestM3CredentialLifecycle(t *testing.T) {
 	var next operation.Result
 	requestJSON(t, f.admin, f.s.origin, "POST", "/v1/management/registrations", "", map[string]any{
 		"base_id": f.owner.Base, "app_key": "credentials", "name": "New registration", "client_id": "new-credentials-client",
-		"audience": "new-credentials-api", "redirect_uri": f.s.origin + "/replacement", "ttl_seconds": 172800, "reason": "New client registration",
+		"audience": "new-credentials-api", "redirect_uri": f.s.origin + "/replacement", "ttl_seconds": 172800, "directory_preset": "production", "reason": "New client registration",
 	}, &next, 200)
 	if next.ID == a.ID {
 		t.Fatal("new registration reused old identity")
 	}
-	t.Logf("registration=%s scheduled close operation=%s cutoff=%d, same receipt after worker restarted, terminal event unconfirmed; v1 admission 401/403/409 codes and both renewal routes verified", a.ID, autoClose, status.Cutoff)
+	t.Logf("registration=%s scheduled close operation=%s cutoff=%d, same receipt after worker restarted, terminal event unconfirmed; v2 admission idempotency and JSON renewal verified", a.ID, autoClose, status.Cutoff)
 	race := f.register(t, "racing-credentials")
 	f.lifecycle(t, race.ID, "", "schedule_close", "1", map[string]any{"close_at": closeAt}, 200)
 	type raceResult struct {
@@ -640,7 +655,7 @@ func TestM3CredentialLifecycle(t *testing.T) {
 			headers := map[string]string{"Origin": f.s.origin, "X-CSRF-Token": browserCookie(f.admin, f.s.origin, "open_auth_csrf"),
 				"Idempotency-Key": uuid.NewString(), "Content-Type": "application/json"}
 			if action == "heartbeat" {
-				path, client = "/v1/application/heartbeat", http.DefaultClient
+				path, client = "/v2/application/heartbeat", http.DefaultClient
 				body = map[string]string{"instance_name": "racing-node"}
 				headers["Authorization"] = "Bearer " + race.AppCredential
 			}

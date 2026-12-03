@@ -29,7 +29,7 @@ type AuthorizationResult struct {
 }
 
 var (
-	loginNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	loginNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	ErrRateLimit     = errors.New("login rate limited")
 )
 
@@ -123,19 +123,25 @@ func (s *Service) Login(ctx context.Context, interactionSecret, name, rawPasswor
 	if _, err := s.findInteraction(ctx, s.db, interactionSecret, time.Now()); err != nil {
 		return result, err
 	}
-	name = strings.ToLower(strings.TrimSpace(name))
+	name = strings.TrimSpace(name)
 	if !loginNamePattern.MatchString(name) && (!strings.Contains(name, "@") || len(name) > 254) {
 		name = ""
 	}
-	if err := s.loginLimit(ctx, ip, name); err != nil {
-		return result, err
-	}
+	name = strings.ToLower(name)
 	id, err := s.authority.FindLogin(ctx, name)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return result, err
 	}
-	var encoded string
+	key := "unknown/" + ip
 	if id != uuid.Nil {
+		key = id.String()
+	}
+	limited, err := s.loginLimit(ctx, ip, "login-account", key)
+	if err != nil {
+		return result, err
+	}
+	var encoded string
+	if id != uuid.Nil && !limited {
 		err = s.db.QueryRowContext(ctx, "SELECT password_hash FROM password_credential WHERE account_id=?", id[:]).Scan(&encoded)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return result, err
@@ -148,7 +154,7 @@ func (s *Service) Login(ctx context.Context, interactionSecret, name, rawPasswor
 	}
 	matches := password.Verify(rawPassword, encoded)
 	<-s.hashSlots
-	if !matches {
+	if !matches || id == uuid.Nil || limited {
 		tx, err := dbx.Begin(ctx, s.db)
 		if err != nil {
 			return result, err
@@ -165,10 +171,10 @@ func (s *Service) Login(ctx context.Context, interactionSecret, name, rawPasswor
 	return s.finishAuthorization(ctx, interactionSecret, "", id, name, encoded, LaunchProof{})
 }
 
-func (s *Service) loginLimit(ctx context.Context, ip, name string) error {
+func (s *Service) loginLimit(ctx context.Context, ip, purpose, key string) (bool, error) {
 	tx, err := dbx.Begin(ctx, s.db)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
 	limited := false
@@ -177,7 +183,7 @@ func (s *Service) loginLimit(ctx context.Context, ip, name string) error {
 		window       time.Duration
 		max          uint32
 	}{
-		{"login-ip", ip, time.Minute, 60}, {"login-name", name, 15 * time.Minute, 5},
+		{"login-ip", ip, time.Minute, 60}, {purpose, key, 15 * time.Minute, 5},
 	} {
 		fp := s.keys.Make(bucket.purpose, bucket.key)
 		start := time.Now().UTC().Truncate(bucket.window)
@@ -186,22 +192,24 @@ func (s *Service) loginLimit(ctx context.Context, ip, name string) error {
 			window_start=?,expires_at=?`, bucket.purpose, fp.Version, fp.Digest[:], start, start.Add(bucket.window),
 			start, bucket.max+1, start, start.Add(bucket.window))
 		if err != nil {
-			return err
+			return false, err
 		}
 		var count uint32
 		if err := tx.QueryRowContext(ctx, `SELECT attempts FROM rate_limit_bucket WHERE purpose=? AND fingerprint_version=? AND bucket_digest=?`,
 			bucket.purpose, fp.Version, fp.Digest[:]).Scan(&count); err != nil {
-			return err
+			return false, err
 		}
-		limited = limited || count > bucket.max
+		if count > bucket.max {
+			if bucket.purpose == "login-ip" {
+				if err := tx.Commit(); err != nil {
+					return false, err
+				}
+				return false, ErrRateLimit
+			}
+			limited = true
+		}
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	if limited {
-		return ErrRateLimit
-	}
-	return nil
+	return limited, tx.Commit()
 }
 
 func (s *Service) findInteraction(ctx context.Context, q queryer, secret string, now time.Time) (interaction, error) {
@@ -283,6 +291,15 @@ func (s *Service) finishAuthorization(ctx context.Context, secret, cookie string
 	}
 	if state.generation != i.generation {
 		return AuthorizationResult{}, ErrGrant
+	}
+	if cookie != "" && c.registration == uuid.Nil {
+		eligible, err := s.authority.PlatformLoginEligible(ctx, tx, account)
+		if err != nil {
+			return AuthorizationResult{}, err
+		}
+		if !eligible {
+			return AuthorizationResult{}, ErrGrant
+		}
 	}
 	if launch.Reference != "" {
 		if err := s.consumeLaunch(ctx, tx, launch, state, c.registration, now); err != nil {
